@@ -323,7 +323,7 @@ footer a:hover { text-decoration: underline; }
 <div class="versions-strip">
   <span><strong>Exchange 2016 CU23</strong> on Windows Server 2016</span>
   <span><strong>Exchange 2019 CU15+</strong> on Windows Server 2019 / 2022 / 2025</span>
-  <span><strong>Exchange SE RTM+</strong> on Windows Server 2019 / 2022 / 2025</span>
+  <span><strong>Exchange SE RTM / CU1</strong> on Windows Server 2019 / 2022 / 2025</span>
 </div>
 
 <!-- ═══ DEPLOYMENT MODES ═════════════════════════════════════════════════ -->
@@ -403,7 +403,7 @@ footer a:hover { text-decoration: underline; }
       <div class="feature-card">
         <div class="feature-icon" style="background:#e1f5fe">⬇</div>
         <h3>Automatic Prerequisites &amp; Security Updates</h3>
-        <p>.NET 4.8/4.8.1, VC++ v14 (SE CU1+) or VC++ 2012 &amp; 2013 with UCMA 4.0, URL Rewrite — downloaded and installed automatically, skipped if already present. Windows security updates applied via Windows Update in Phase 1. The current Exchange Security Update is detected dynamically via HealthChecker's build dictionary and installed in Phase 5 without manual KB hunting.</p>
+        <p>.NET 4.8/4.8.1, VC++ v14 (SE CU1+) or VC++ 2012 &amp; 2013 with UCMA 4.0, URL Rewrite — downloaded and installed automatically, skipped if already present. Windows security updates applied via Windows Update in Phase 1. The matching Exchange Security Update is installed in Phase 5 without a forced reboot, after its Microsoft signature is verified. HealthChecker's build dictionary shows whether a newer one exists.</p>
       </div>
 
       <div class="feature-card">
@@ -546,9 +546,9 @@ function showScr(n) {
         <div class="compare-header">❌ Manual installation</div>
         <ul>
           <li>Identify the correct .NET version for your OS, find the download, install, reboot</li>
-          <li>Hunt down VC++ 2012 and 2013 Redistributable links — both required, neither obvious</li>
+          <li>Work out which VC++ Redistributables your Exchange version needs (v14 or 2012 and 2013) and find the links</li>
           <li>Download and install URL Rewrite Module 2.1 from IIS.net</li>
-          <li>Copy UCMA 4.0 Setup from Exchange media, install manually</li>
+          <li>Copy UCMA 4.0 Setup from Exchange media, install manually (before SE CU1)</li>
           <li>Run Windows Update, wait, reboot, repeat until clean</li>
           <li>Look up the current Exchange Security Update KB, find the download, install it</li>
           <li>Read Microsoft's TLS hardening guide across multiple documentation pages</li>
@@ -605,14 +605,14 @@ function showScr(n) {
         <div class="phase-num">3</div>
         <div class="phase-body">
           <h4>UCMA &amp; Active Directory Preparation</h4>
-          <p>Unified Communications Managed API 4.0. PrepareAD / PrepareSchema / PrepareAllDomains with optional AD replication wait.</p>
+          <p>Unified Communications Managed API 4.0 (not needed for SE CU1+). PrepareAD / PrepareSchema / PrepareAllDomains with optional AD replication wait.</p>
         </div>
       </div>
       <div class="phase-item">
         <div class="phase-num">4</div>
         <div class="phase-body">
           <h4>Exchange Setup</h4>
-          <p>Runs setup.exe with the correct role switches. Autodiscover SCP pre-configured. Transport services set to Manual for safe startup. SetupAssist on failure.</p>
+          <p>Runs setup.exe with the correct role switches, or upgrades an existing server in place when the media is newer. Autodiscover SCP pre-configured. Transport services set to Manual for safe startup. SetupAssist on failure.</p>
         </div>
       </div>
       <div class="phase-item">

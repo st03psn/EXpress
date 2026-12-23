@@ -18,7 +18,14 @@ Only the **latest CU** of each Exchange line is supported as an install target. 
 |---|---|
 | Exchange 2016 CU23 (final) | Windows Server 2016 |
 | Exchange 2019 CU15+ | Windows Server 2019, 2022, 2025 |
-| Exchange Server SE (RTM+) | Windows Server 2019, 2022, 2025 |
+| Exchange Server SE (RTM, CU1) | Windows Server 2019, 2022, 2025 |
+
+### In-place upgrade
+
+When Exchange is already installed and the setup files are newer, EXpress upgrades the server in place (Exchange 2019 → SE, SE RTM → CU1). Exchange 2016 cannot be upgraded in place; install a new server and migrate.
+
+- **Running EXpress with newer media upgrades the live server.** Put DAG members into maintenance mode first; EXpress does not do this.
+- **SE CU1 requires a new SE product key.** Pass it with `-LicenseKey`. Keys for Exchange 2019 or SE RTM are not valid. Without a key the upgrade continues in 180-day evaluation mode.
 
 ---
 
@@ -40,6 +47,9 @@ Only the **latest CU** of each Exchange line is supported as an install target. 
 1. Open the [latest release](https://github.com/st03psn/EXpress/releases/latest) on GitHub.
 2. Download **`EXpress-vX.Y.Z.zip`** from the release assets.
 3. Extract to your working directory (e.g. `C:\Install\`).
+
+`EXpress.exe` in the release assets is the same script compiled with PS2Exe.
+
 4. Run `EXpress.ps1` — see [Quick Start](#quick-start) below.
 
 The release ZIP contains exactly what an end user needs:
@@ -150,6 +160,7 @@ Use `Build.ps1` to compile the script into a self-contained Windows executable v
 | `-MDBLogPath` | Path for transaction logs |
 | `-ConfigFile` | Load all parameters from a `.psd1` file (skips interactive menu) |
 | `-IncludeFixes` | Install latest Exchange Security Update (SU) after setup. Exchange 2016 / 2019: last public SU (October 2025), or the ESU package if placed in `sources\` |
+| `-LicenseKey` | Exchange product key. Activates Standard or Enterprise in Phase 6 and is passed to setup when upgrading to SE CU1+. Without it the server runs as a 180-day trial |
 | `-InstallWindowsUpdates` | Install Windows security/critical updates in Phase 1 |
 | `-DisableSSL3` | Disable SSL 3.0 (POODLE) |
 | `-DisableRC4` | Disable RC4 encryption |
@@ -248,7 +259,7 @@ The following best-practice configurations are automatically applied after Excha
 - **MRS Proxy disabled** (EWS VDir) — re-enable manually only for cross-forest migrations ([MS Learn](https://learn.microsoft.com/en-us/exchange/architecture/mailbox-servers/mrs-proxy-endpoint))
 - **MAPI encryption required** (Mailbox role) — forces encrypted Outlook MAPI connections ([MS Learn](https://learn.microsoft.com/en-us/exchange/clients/mapi-over-http/configure-mapi-over-http))
 - **Root certificate auto-update enabled** — required for Exchange Online / M365 hybrid connectivity; re-enables if disabled by policy ([MS Trusted Root](https://learn.microsoft.com/en-us/security/trusted-root/release-notes))
-- **Windows Defender exclusions** — folder, process, and extension exclusions per Microsoft guidance
+- **Windows Defender exclusions** — folder, process, and extension exclusions per server role, including the actual database and log folders ([MS Learn](https://learn.microsoft.com/en-us/exchange/antispam-and-antimalware/windows-antivirus-software))
 - **HSTS header** — `Strict-Transport-Security: max-age=31536000` on OWA and ECP; conditional on `-CertificatePath`
 - **AMSI body scanning** — OWA, ECP, EWS, PowerShell (Exchange 2016/2019; Exchange SE: default-on since Aug 2025 SU)
 - **Windows services disabled** (CIS / NSA / DISA STIG) — the following services are stopped and set to `Disabled`; none are required on Exchange and each increases the attack surface or interferes with automation:
@@ -287,6 +298,16 @@ The following best-practice configurations are automatically applied after Excha
 - **HTML Non-Delivery Reports** — improves end-user NDR readability
 - **Shadow Redundancy** — prefer remote DAG member for in-flight message redundancy (DAG only)
 - **Safety Net hold time: 2 days** — explicit redelivery hold time for post-failover message recovery
+
+### Optional for Exchange SE CU1+ (off by default)
+
+Enable in the Advanced menu or in the `AdvancedFeatures` block of the config file.
+
+| Option | Effect |
+|---|---|
+| `SmtpTLS13` | Outbound SMTP over TLS 1.3 (Windows Server 2022+). Routes Send Connectors through Front End Transport, which changes the outbound mail path. Connectors that also use older source servers are left unchanged |
+| `BlockOldEAS` | Blocks ActiveSync versions below 16.1 for the whole organization. Older mobile clients lose access |
+| `RemoveObsoletePrereqs` | Uninstalls UCMA 4.0 and Visual C++ 2012/2013 (x64) after the upgrade. Check first whether other applications on the server need them |
 
 ---
 
@@ -383,7 +404,7 @@ Helper scripts in `tools/` — run standalone, no Exchange or EXpress state requ
 - All reports (Preflight, Installation, RBAC, HealthChecker) written to `<InstallPath>\reports\`
 - With `-Autopilot`: AutoLogon is temporarily enabled and removed after next login
 - All downloads use BITS with `Invoke-WebDownload` fallback (PS 5.1-compatible, handles certificate bypass)
-- Pester tests (54 total): `Invoke-Pester .\EXpress.Tests.ps1 -Output Detailed` (requires Pester 5.x)
+- Pester tests (105 total): `Invoke-Pester .\EXpress.Tests.ps1 -Output Detailed` (requires Pester 5.x)
 
 ---
 
