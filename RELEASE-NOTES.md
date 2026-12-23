@@ -6,7 +6,7 @@ Full version history for EXpress. See [README.md](README.md) for overview and qu
 
 ---
 
-## Unreleased
+## v1.4.1 (2026-12-23) — bugfix release
 
 ### Script fixes
 

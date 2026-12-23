@@ -1,5 +1,5 @@
 ﻿
-    $ScriptVersion = '1.4.0'
+    $ScriptVersion = '1.4.1'
 
     $ERR_OK = 0
     $ERR_PROBLEMADPREPARE = 1001

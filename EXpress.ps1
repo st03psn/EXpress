@@ -4,7 +4,7 @@
     post-configuration, documentation, and day-2 standalone modes.
 
     Script file: EXpress.ps1
-    Version:     1.4.0
+    Version:     1.4.1
     Maintainer:  st03psn
 
     Original author: Michel de Rooij (michel@eightwone.com).
@@ -89,6 +89,8 @@
 
     ── EXpress (st03psn, 2026—) — newest first ──────────────────────────────────
 
+    1.4.1   Advanced menu: at most 26 entries per page, so every option has a letter (two could not be
+            toggled on WS2022+); PSScriptAnalyzer findings resolved.
     1.4.0   Exchange SE CU1 (15.02.2956.004): VC++ v14 instead of VC++ 2012/2013, no UCMA,
             product key on upgrade, current SUs installed as MSP without forced reboot; opt-in
             SmtpTLS13, BlockOldEAS, RemoveObsoletePrereqs; Defender exclusions per Microsoft list. In-place
