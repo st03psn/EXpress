@@ -85,10 +85,10 @@
 
     function Add-BackgroundJob {
         param([System.Management.Automation.Job]$Job)
-        if (-not $Global:BackgroundJobs) { $Global:BackgroundJobs = @() }
+        if (-not $script:BackgroundJobs) { $script:BackgroundJobs = @() }
         # Prune completed/failed/stopped jobs to prevent unbounded list growth
-        $Global:BackgroundJobs = @($Global:BackgroundJobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
-        $Global:BackgroundJobs += $Job
+        $script:BackgroundJobs = @($script:BackgroundJobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
+        $script:BackgroundJobs += $Job
     }
 
     function New-LDAPSearch {
@@ -308,7 +308,7 @@
         }
     }
 
-    function Reconnect-ExchangeSession {
+    function Restore-ExchangeSession {
         # After W3SVC restarts (ECC/CBC/AMSI), the implicit-remoting PS session that
         # Exchange cmdlets use gets disconnected. Remove the dead session and reconnect.
         Write-MyVerbose 'Reconnecting Exchange PS session after IIS restart'

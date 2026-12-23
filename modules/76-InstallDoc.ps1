@@ -16,11 +16,11 @@
         Write-MyVerbose 'Collecting installation report data'
         $rd = Get-InstallationReportData -Scope $scope -IncludeServers $includeFilter
 
-        function Mask-Ip([string]$text) {
+        function Hide-Ip([string]$text) {
             if (-not $cust) { return $text }
             $text -replace '\b(10|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b', 'x.x.x.x'
         }
-        function Mask-Val([string]$text) { if ($cust -and $text) { '[redacted]' } else { $text } }
+        function Hide-Val([string]$text) { if ($cust -and $text) { '[redacted]' } else { $text } }
         function SafeVal([object]$v, [string]$fallback = '') { if ($null -eq $v -or "$v" -eq '') { $fallback } else { "$v" } }
         # L / Lc: language helper. PS 5.1 cannot use (if ...) as a command argument; these helpers keep call sites compact.
         function L([string]$d, [string]$e) { if ($DE) { $d } else { $e } }
@@ -85,8 +85,8 @@
                 $rows.Add(@((L 'Auslagerungsdatei' 'Page file'), ('{0} — Init: {1} MB / Max: {2} MB — {3}: {4} MB' -f $pf.Name, $pf.InitialSize, $pf.MaximumSize, (L 'Empfehlung RAM+10MB' 'Recommended RAM+10MB'), $recMB)))
             }
             foreach ($nic in $remData.NICs) {
-                $ips = if ($nic.IPAddress) { (Mask-Ip ($nic.IPAddress -join ', ')) } else { (L '(keine IP)' '(no IP)') }
-                $dns = if ($nic.DNSServerSearchOrder) { (Mask-Ip ($nic.DNSServerSearchOrder -join ', ')) } else { (L '(nicht gesetzt)' '(not set)') }
+                $ips = if ($nic.IPAddress) { (Hide-Ip ($nic.IPAddress -join ', ')) } else { (L '(keine IP)' '(no IP)') }
+                $dns = if ($nic.DNSServerSearchOrder) { (Hide-Ip ($nic.DNSServerSearchOrder -join ', ')) } else { (L '(nicht gesetzt)' '(not set)') }
                 $rows.Add(@(('NIC: {0}' -f $nic.Description), ('{0} — DNS: {1}' -f $ips, $dns)))
             }
             if ($remData.NICDrivers -and $remData.NICDrivers.Count -gt 0) {
@@ -219,10 +219,10 @@
             $paramRows.Add(@('Namespace',                        (SafeVal $State['Namespace']       '—')))
             $paramRows.Add(@('OWA Download Domain',              (SafeVal $State['DownloadDomain']  '—')))
             $paramRows.Add(@('DAG',                              (SafeVal $State['DAGName']         '—')))
-            $paramRows.Add(@((L 'Zertifikatspfad' 'Certificate path'), (Mask-Val (SafeVal $State['CertificatePath'] '—'))))
+            $paramRows.Add(@((L 'Zertifikatspfad' 'Certificate path'), (Hide-Val (SafeVal $State['CertificatePath'] '—'))))
             $logRet = if ($State['LogRetentionDays']) { '{0} {1}' -f $State['LogRetentionDays'], (L 'Tage' 'days') } else { '—' }
             $paramRows.Add(@((L 'Log-Aufbewahrung' 'Log retention'), $logRet))
-            $relayStr = if ($State['RelaySubnets']) { Mask-Ip (($State['RelaySubnets'] -join ', ')) } else { '—' }
+            $relayStr = if ($State['RelaySubnets']) { Hide-Ip (($State['RelaySubnets'] -join ', ')) } else { '—' }
             $paramRows.Add(@((L 'Relay-Subnetze' 'Relay subnets'), $relayStr))
             $paramRows.Add(@((L 'Modus' 'Mode'), $modeText))
             $paramRows.Add(@((L 'Logdatei' 'Log file'), (SafeVal $State['TranscriptFile'])))
@@ -251,7 +251,7 @@
             $fsmoRoles[(L 'PDC Emulator' 'PDC Emulator')] = $domain.PdcRoleOwner.Name
             $fsmoRoles[(L 'RID Master' 'RID Master')] = $domain.RidRoleOwner.Name
             $fsmoRoles[(L 'Infrastructure Master' 'Infrastructure Master')] = $domain.InfrastructureRoleOwner.Name
-            foreach ($role in $fsmoRoles.Keys) { $adRows.Add(@($role, (Mask-Ip $fsmoRoles[$role]))) }
+            foreach ($role in $fsmoRoles.Keys) { $adRows.Add(@($role, (Hide-Ip $fsmoRoles[$role]))) }
         } catch { Write-MyVerbose ('FSMO role query failed: {0}' -f $_) }
         if ($adRows.Count -eq 0) { $adRows.Add(@((L '(AD-Daten nicht abrufbar)' '(AD data not available)'), '')) }
         $null = $parts.Add((New-WdTable -Headers @((L 'Eigenschaft' 'Property'), (L 'Wert' 'Value')) -Rows $adRows.ToArray()))
@@ -324,7 +324,7 @@
                 foreach ($rc in $srvD.ReceiveConnectors) {
                     $reqTlsRc = Lc ([bool]$rc.RequireTLS) (L 'ja' 'yes') (L 'nein' 'no')
                     $maxMsgRc = if ($rc.MaxMessageSize) { $rc.MaxMessageSize.ToString() } else { '—' }
-                    $rcNetRows.Add(@($rc.Name, (Mask-Ip ($rc.Bindings -join ', ')), (Mask-Ip ($rc.RemoteIPRanges -join ', ')), (SafeVal $rc.Fqdn '—')))
+                    $rcNetRows.Add(@($rc.Name, (Hide-Ip ($rc.Bindings -join ', ')), (Hide-Ip ($rc.RemoteIPRanges -join ', ')), (SafeVal $rc.Fqdn '—')))
                     $rcSecRows.Add(@($rc.Name, $rc.AuthMechanism, $rc.PermissionGroups, $reqTlsRc, $maxMsgRc))
                 }
                 if ($rcNetRows.Count -eq 0) {
@@ -383,8 +383,8 @@
             Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' } | ForEach-Object { $nicIPs[$_.InterfaceAlias] = ('{0}/{1}' -f $_.IPAddress, $_.PrefixLength) }
             Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' -and $_.ServerAddresses } | ForEach-Object { $nicDNS[$_.InterfaceAlias] = ($_.ServerAddresses -join ', ') }
             foreach ($nic in ($nicIPs.Keys | Sort-Object)) {
-                $ip2  = Mask-Ip $nicIPs[$nic]
-                $dns2 = if ($nicDNS[$nic]) { Mask-Ip $nicDNS[$nic] } else { (L '(nicht gesetzt)' '(not set)') }
+                $ip2  = Hide-Ip $nicIPs[$nic]
+                $dns2 = if ($nicDNS[$nic]) { Hide-Ip $nicDNS[$nic] } else { (L '(nicht gesetzt)' '(not set)') }
                 $netRows.Add(@(('NIC: {0}' -f $nic), ('{0} — DNS: {1}' -f $ip2, $dns2)))
             }
         } catch { Write-MyVerbose ('NIC / DNS query failed: {0}' -f $_) }
@@ -436,7 +436,6 @@
         }
         if ($authDomainNames.Count -eq 0) { $authDomainNames.Add('<domain>') }
         $dnsManual  = L '(bitte manuell ergänzen)' '(please fill in manually)'
-        $dnsInvalid = L '(nicht auflösbar — bitte manuell ergänzen)' '(not resolvable — please fill in manually)'
         foreach ($d in $authDomainNames) {
             $d = [string]$d
             # Autodiscover A/CNAME: points to the configured namespace
@@ -625,7 +624,7 @@
         # Pull authoritative values from Exchange where available; fall back to registry-only hints otherwise.
         $epaState = '(unknown)'
         try {
-            $epAuthDirs = @(Get-ExchangeServer $env:COMPUTERNAME -ErrorAction Stop | Out-Null)  # ensure EMS available
+            $null = Get-ExchangeServer $env:COMPUTERNAME -ErrorAction Stop  # ensure EMS available
             $vdAuth = @()
             try { Get-OwaVirtualDirectory -Server $env:COMPUTERNAME -ErrorAction Stop       | ForEach-Object { $vdAuth += ('OWA={0}'        -f $_.ExtendedProtectionTokenChecking) } } catch { Write-MyVerbose ('Get-OwaVirtualDirectory (EPA) failed: {0}' -f $_) }
             try { Get-EcpVirtualDirectory -Server $env:COMPUTERNAME -ErrorAction Stop       | ForEach-Object { $vdAuth += ('ECP={0}'        -f $_.ExtendedProtectionTokenChecking) } } catch { Write-MyVerbose ('Get-EcpVirtualDirectory (EPA) failed: {0}' -f $_) }
@@ -781,7 +780,7 @@
         )))
 
         # ── 9. Anti-Spam / Agents (lokal) ─────────────────────────────────────────
-        Invoke-DocSection-AntiSpam -Parts $parts -OrgData $orgD -DE $DE -Cust $cust
+        Invoke-DocSection-AntiSpam -Parts $parts -OrgData $orgD -DE $DE
 
         # ── 10. Backup- & DR-Readiness (lokal) ────────────────────────────────────
         $null = $parts.Add((New-WdHeading (L '10. Backup- und DR-Readiness' '10. Backup and DR Readiness') 1))

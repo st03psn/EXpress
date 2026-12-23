@@ -87,8 +87,27 @@
         }
     }
 
+    function Get-AdvancedMenuPage {
+        # Groups categories into menu pages: at most two per page, and never more than
+        # 26 entries, because every entry needs its own letter A-Z.
+        param([array]$Categories, [hashtable]$Visible)
+        $page  = @()
+        $count = 0
+        foreach ($cat in $Categories) {
+            $n = @($Visible[$cat.Key]).Count
+            if ($page.Count -gt 0 -and ($page.Count -ge 2 -or ($count + $n) -gt 26)) {
+                @{ Cats = $page }
+                $page  = @()
+                $count = 0
+            }
+            $page  += $cat
+            $count += $n
+        }
+        if ($page.Count -gt 0) { @{ Cats = $page } }
+    }
+
     function Show-AdvancedMenu {
-        # Interactive Advanced Configuration menu. 2 categories per page (~3 pages total).
+        # Interactive Advanced Configuration menu. Up to 2 categories per page (see Get-AdvancedMenuPage).
         # Navigation uses Enter / Backspace / 0 / Esc — never letter keys — so all
         # A-Z letters are available for toggling items without conflicts.
         # Returns a hashtable @{Name=bool} of all toggle states, or $null on cancel.
@@ -122,18 +141,13 @@
             $visible[$entry.Category] += ,$name
         }
 
-        # Build pages: 2 non-empty categories per page.
+        # Build pages from the non-empty categories.
         $activeCats = @($categoryDefs | Where-Object { $visible[$_.Key].Count -gt 0 })
         if ($activeCats.Count -eq 0) { Write-MyVerbose 'No advanced features applicable'; return $sel }
-        $pages = @()
-        for ($i = 0; $i -lt $activeCats.Count; $i += 2) {
-            $pg = @($activeCats[$i])
-            if ($i + 1 -lt $activeCats.Count) { $pg += $activeCats[$i + 1] }
-            $pages += ,@{ Cats = $pg }
-        }
+        $pages = @(Get-AdvancedMenuPage -Categories $activeCats -Visible $visible)
 
         $useRawKey = $false
-        try { $null = $host.UI.RawUI.KeyAvailable; $useRawKey = $true } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+        try { $null = $host.UI.RawUI.KeyAvailable; $useRawKey = $true } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
 
         $pageIdx   = 0
         $lastName  = ''
@@ -461,7 +475,7 @@
             Write-Host $Line -ForegroundColor $Color
         }
 
-        function Draw-Menu {
+        function Show-Menu {
             param([int]$Mode, [hashtable]$ToggState, [string]$StatusMsg = '', [array]$ExtraDisabled = @(), [int]$AdvCount = 0)
             Clear-Host
             Write-MenuLine ('=' * 60) Cyan
@@ -510,7 +524,7 @@
 
         # --- Step 1: Mode selection ---
         while ($selectedMode -lt 1 -or $selectedMode -gt 7) {
-            Draw-Menu -Mode $selectedMode -ToggState $toggleState -AdvCount $advancedFeatures.Count
+            Show-Menu -Mode $selectedMode -ToggState $toggleState -AdvCount $advancedFeatures.Count
             $raw = Read-Host '  Mode [1-7]'
             if ($raw -match '^[1-7]$') {
                 $selectedMode = [int]$raw
@@ -532,12 +546,12 @@
         try {
             $null = $host.UI.RawUI.KeyAvailable  # throws if RawUI is not available
             $useRawKey = $true
-        } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+        } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
 
         $statusMsg = ''
         while ($true) {
             $dynDisabled = Get-DynamicDisabled $toggleState
-            Draw-Menu -Mode $selectedMode -ToggState $toggleState -StatusMsg $statusMsg -ExtraDisabled $dynDisabled -AdvCount $advancedFeatures.Count
+            Show-Menu -Mode $selectedMode -ToggState $toggleState -StatusMsg $statusMsg -ExtraDisabled $dynDisabled -AdvCount $advancedFeatures.Count
             $statusMsg = ''
 
             if ($useRawKey) {
@@ -895,7 +909,7 @@
             # N or anything else = restart from mode selection
             $selectedMode = 0
             while ($selectedMode -lt 1 -or $selectedMode -gt 7) {
-                Draw-Menu -Mode $selectedMode -ToggState $toggleState
+                Show-Menu -Mode $selectedMode -ToggState $toggleState
                 $raw = Read-Host '  Mode [1-7]'
                 if ($raw -match '^[1-7]$') { $selectedMode = [int]$raw }
             }

@@ -404,7 +404,7 @@ Helper scripts in `tools/` — run standalone, no Exchange or EXpress state requ
 - All reports (Preflight, Installation, RBAC, HealthChecker) written to `<InstallPath>\reports\`
 - With `-Autopilot`: AutoLogon is temporarily enabled and removed after next login
 - All downloads use BITS with `Invoke-WebDownload` fallback (PS 5.1-compatible, handles certificate bypass)
-- Pester tests (105 total): `Invoke-Pester .\EXpress.Tests.ps1 -Output Detailed` (requires Pester 5.x)
+- Pester tests (107 total): `Invoke-Pester .\EXpress.Tests.ps1 -Output Detailed` (requires Pester 5.x)
 
 ---
 

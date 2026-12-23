@@ -43,7 +43,7 @@
         New-Item -Path $State['ReportsPath'] -ItemType Directory -Force | Out-Null
     }
 
-    $BackgroundJobs = @()
+    $script:BackgroundJobs = @()
 
     Register-EngineEvent -SourceIdentifier PowerShell.Exiting -Action {
         Stop-BackgroundJobs
@@ -346,7 +346,7 @@
             elseif ($cfgLang) {
                 $Language = $cfgLang.ToUpperInvariant()
             }
-            elseif ($cfgGerman -ne $null -and [bool]$cfgGerman) {
+            elseif ($null -ne $cfgGerman -and [bool]$cfgGerman) {
                 $Language = 'DE'
             }
             $DocumentScope        = Get-CfgValue 'DocumentScope'  $DocumentScope
@@ -1457,7 +1457,7 @@
                 # and MSExchangeFrontEndTransport was just started above — both kill any existing
                 # Exchange implicit-remoting session. Reconnect before the first EMS cmdlet.
                 if (-not $State['InstallEdge']) {
-                    Reconnect-ExchangeSession
+                    Restore-ExchangeSession
                 }
 
                 # Load Exchange PS module once for all Phase 6 operations

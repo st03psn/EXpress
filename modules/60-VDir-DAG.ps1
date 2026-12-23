@@ -19,8 +19,8 @@
         $dlDomain       = $State['DownloadDomain']
         $nsResolves     = $false
         $dlResolves     = $false
-        try { [System.Net.Dns]::GetHostEntry($ns) | Out-Null; $nsResolves = $true } catch { } # intentional: exception = not resolvable; handled below
-        if ($dlDomain) { try { [System.Net.Dns]::GetHostEntry($dlDomain) | Out-Null; $dlResolves = $true } catch { } } # intentional: same
+        try { [System.Net.Dns]::GetHostEntry($ns) | Out-Null; $nsResolves = $true } catch { Write-Debug 'Not resolvable; handled below' }
+        if ($dlDomain) { try { [System.Net.Dns]::GetHostEntry($dlDomain) | Out-Null; $dlResolves = $true } catch { Write-Debug 'Not resolvable; handled below' } }
         if (-not $nsResolves) {
             Write-MyVerbose ('Namespace {0} not resolvable — adding temporary hosts entry to suppress VDir confirmation prompt' -f $ns)
             $hostsBackup = [System.IO.File]::ReadAllBytes($hostsFile)

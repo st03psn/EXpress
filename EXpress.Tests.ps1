@@ -450,53 +450,53 @@ Describe 'Add-BackgroundJob pruning' {
     BeforeAll {
         function Add-BackgroundJob {
             param([System.Management.Automation.Job]$Job)
-            if (-not $Global:BackgroundJobs) { $Global:BackgroundJobs = @() }
-            $Global:BackgroundJobs = @($Global:BackgroundJobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
-            $Global:BackgroundJobs += $Job
+            if (-not $script:BackgroundJobs) { $script:BackgroundJobs = @() }
+            $script:BackgroundJobs = @($script:BackgroundJobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
+            $script:BackgroundJobs += $Job
         }
     }
 
     BeforeEach {
-        $Global:BackgroundJobs = @()
+        $script:BackgroundJobs = @()
     }
 
     AfterEach {
-        $Global:BackgroundJobs | ForEach-Object { $_ | Stop-Job -ErrorAction SilentlyContinue; $_ | Remove-Job -Force -ErrorAction SilentlyContinue }
-        $Global:BackgroundJobs = @()
+        $script:BackgroundJobs | ForEach-Object { $_ | Stop-Job -ErrorAction SilentlyContinue; $_ | Remove-Job -Force -ErrorAction SilentlyContinue }
+        $script:BackgroundJobs = @()
     }
 
     It 'Appends a running job to the list' {
         $j = Start-Job { Start-Sleep 60 }
         Add-BackgroundJob $j
-        $Global:BackgroundJobs.Count | Should -Be 1
+        $script:BackgroundJobs.Count | Should -Be 1
     }
 
     It 'Prunes completed jobs before adding a new one' {
         $j1 = Start-Job { 1 }
         $null = $j1 | Wait-Job
-        $Global:BackgroundJobs = @($j1)
+        $script:BackgroundJobs = @($j1)
         $j2 = Start-Job { Start-Sleep 60 }
         Add-BackgroundJob $j2
-        $Global:BackgroundJobs.Count | Should -Be 1
-        $Global:BackgroundJobs[0].Id | Should -Be $j2.Id
+        $script:BackgroundJobs.Count | Should -Be 1
+        $script:BackgroundJobs[0].Id | Should -Be $j2.Id
         $j1 | Remove-Job -Force -ErrorAction SilentlyContinue
     }
 
     It 'Prunes failed jobs before adding a new one' {
         $j1 = Start-Job { throw 'fail' }
         $null = $j1 | Wait-Job
-        $Global:BackgroundJobs = @($j1)
+        $script:BackgroundJobs = @($j1)
         $j2 = Start-Job { Start-Sleep 60 }
         Add-BackgroundJob $j2
-        $Global:BackgroundJobs.Count | Should -Be 1
+        $script:BackgroundJobs.Count | Should -Be 1
         $j1 | Remove-Job -Force -ErrorAction SilentlyContinue
     }
 
     It 'Initialises list when global variable is null' {
-        $Global:BackgroundJobs = $null
+        $script:BackgroundJobs = $null
         $j = Start-Job { Start-Sleep 60 }
         Add-BackgroundJob $j
-        $Global:BackgroundJobs | Should -Not -BeNullOrEmpty
+        $script:BackgroundJobs | Should -Not -BeNullOrEmpty
     }
 }
 
@@ -517,7 +517,7 @@ Describe 'F25 Advanced Configuration' {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$errors)
         if ($errors) { throw "Parser errors in ${scriptPath}: $($errors[0].Message)" }
 
-        $wanted = @('Get-AdvancedFeatureCatalog','Show-AdvancedMenu','Invoke-AdvancedConfigurationPrompt','Test-Feature')
+        $wanted = @('Get-AdvancedFeatureCatalog','Get-AdvancedMenuPage','Show-AdvancedMenu','Invoke-AdvancedConfigurationPrompt','Test-Feature')
         $funcs = $ast.FindAll({
             param($n)
             $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and ($wanted -contains $n.Name)
@@ -573,6 +573,30 @@ Describe 'F25 Advanced Configuration' {
             foreach ($name in $cat.Keys) {
                 $allowed -contains $cat[$name].Category | Should -BeTrue -Because "$name category '$($cat[$name].Category)' must be one of: $($allowed -join ', ')"
             }
+        }
+    }
+
+    Context 'Get-AdvancedMenuPage' {
+        It 'Gives every catalog entry a letter A-Z, even with all Conditions met' {
+            $cat     = Get-AdvancedFeatureCatalog
+            $visible = @{}
+            foreach ($name in $cat.Keys) { $visible[$cat[$name].Category] += ,$name }
+            $cats  = @('TLS','Hardening','Performance','ExchangePolicy','PostConfig','InstallFlow' | ForEach-Object { @{ Key = $_ } })
+            $pages = @(Get-AdvancedMenuPage -Categories $cats -Visible $visible)
+            $shown = 0
+            foreach ($p in $pages) {
+                $n = 0
+                foreach ($c in $p.Cats) { $n += @($visible[$c.Key]).Count }
+                $n | Should -BeLessOrEqual 26
+                $shown += $n
+            }
+            $shown | Should -Be $cat.Count
+        }
+
+        It 'Puts at most two categories on a page and keeps their order' {
+            $visible = @{ A = 1..20; B = 1..6; C = 1..7; D = 1..20 }
+            $pages = @(Get-AdvancedMenuPage -Categories @(@{Key='A'},@{Key='B'},@{Key='C'},@{Key='D'}) -Visible $visible)
+            ($pages | ForEach-Object { ($_.Cats | ForEach-Object { $_.Key }) -join '+' }) -join ' ' | Should -Be 'A+B C D'
         }
     }
 

@@ -292,17 +292,16 @@
         [CmdletBinding()]
         param
         (
-            [string]$UserName,
-            [string]$ComputerName = $env:COMPUTERNAME,
-            [string]$Password
+            [System.Management.Automation.PSCredential]$Credential,
+            [string]$ComputerName = $env:COMPUTERNAME
         )
-        if (!($UserName) -or !($Password)) {
+        if (!($Credential) -or $Credential.Password.Length -eq 0) {
             Write-Warning 'Test-LocalCredential: Please specify both user name and password'
         }
         else {
             Add-Type -AssemblyName System.DirectoryServices.AccountManagement
             $DS = New-Object System.DirectoryServices.AccountManagement.PrincipalContext('machine', $ComputerName)
-            $DS.ValidateCredentials($UserName, $Password )
+            $DS.ValidateCredentials($Credential.UserName, $Credential.GetNetworkCredential().Password)
         }
     }
 
@@ -314,7 +313,8 @@
         try {
             if ( $State['InstallEdge']) {
                 $Username = $FullPlainTextAccount.split("\")[-1]
-                return $( Test-LocalCredential -UserName $Username -Password $PlainTextPassword)
+                $localCred = New-Object System.Management.Automation.PSCredential($Username, (ConvertTo-SecureString $State['AdminPassword']))
+                return $( Test-LocalCredential -Credential $localCred)
             }
             else {
                 $dc = New-Object DirectoryServices.DirectoryEntry( $Null, $FullPlainTextAccount, $PlainTextPassword)

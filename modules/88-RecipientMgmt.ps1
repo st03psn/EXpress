@@ -67,7 +67,6 @@
         # Run CSS-Exchange Add-PermissionForEMT.ps1 if available (pre-stage in sources\).
         # This script was removed from CSS-Exchange releases; only runs if the file is pre-staged.
         $emtScript = Join-Path $State['SourcesPath'] 'Add-PermissionForEMT.ps1'
-        $emtUrl = $null   # no longer available from CSS-Exchange releases
         if (Test-Path $emtScript) {
             try {
                 Write-MyStep -Label 'EMT permissions' -Value 'running Add-PermissionForEMT.ps1' -Status Run

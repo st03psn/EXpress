@@ -67,9 +67,9 @@
         }
         # Fallback: highest known CU version <= FileVersion (covers SU builds)
         $res = "Unsupported version (build $FileVersion)"
-        $Versions.GetEnumerator() | Sort-Object -Property { [System.Version]$_.Key } | ForEach-Object {
-            if ( [System.Version]$FileVersion -ge [System.Version]$_.Key) {
-                $res = '{0} (build {1})' -f $_.Value, $FileVersion
+        foreach ($known in ($Versions.GetEnumerator() | Sort-Object -Property { [System.Version]$_.Key })) {
+            if ( [System.Version]$FileVersion -ge [System.Version]$known.Key) {
+                $res = '{0} (build {1})' -f $known.Value, $FileVersion
             }
         }
         return $res

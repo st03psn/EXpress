@@ -876,6 +876,7 @@
 
 #>
 [cmdletbinding(DefaultParameterSetName = 'Autopilot')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Input is already plain text (config file, generated password, product key) and is converted here so it is only stored DPAPI-encrypted')]
 param(
     [parameter( Mandatory = $false, ParameterSetName = 'M')]
     [parameter( Mandatory = $false, ParameterSetName = 'NoSetup')]
@@ -915,7 +916,7 @@ param(
     [parameter( Mandatory = $false, ParameterSetName = 'NoSetup')]
     [string]$TargetPath,
     [parameter( Mandatory = $true, ParameterSetName = 'NoSetup')]
-    [switch]$NoSetup = $false,
+    [switch]$NoSetup,
     [parameter( Mandatory = $false, ParameterSetName = 'M')]
     [parameter( Mandatory = $false, ParameterSetName = 'E')]
     [parameter( Mandatory = $false, ParameterSetName = 'NoSetup')]

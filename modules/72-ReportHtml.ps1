@@ -189,7 +189,6 @@
             if ($dbs) {
                 $dbs | ForEach-Object {
                     $mounted = if ($null -ne $_.Mounted) { $_.Mounted } else { $null }
-                    $mountedText  = if ($null -eq $mounted) { 'Unknown' } elseif ($mounted) { 'Mounted' } else { 'Dismounted' }
                     $mountedBadge = if ($null -eq $mounted) { Format-Badge 'Unknown' 'na' } elseif ($mounted) { Format-Badge 'Mounted' 'ok' } else { Format-Badge 'Dismounted' 'warn' }
                     $dbRows.Add(('<tr><td>{0}</td><td><code>{1}</code></td><td><code>{2}</code></td><td>{3}</td></tr>' -f $_.Name, $_.EdbFilePath, $_.LogFolderPath, $mountedBadge))
                 }

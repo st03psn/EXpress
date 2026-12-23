@@ -147,10 +147,10 @@
             $WU_PROMPT_TIMEOUT_SEC = 120
             Write-Host ('{0}' -f $label) -ForegroundColor Cyan
             $ans = ''
-            if ($host.UI.RawUI -and $host.UI.RawUI.KeyAvailable -ne $null) {
+            if ($host.UI.RawUI -and $null -ne $host.UI.RawUI.KeyAvailable) {
                 # Flush any buffered keystrokes (e.g. from credential prompts or prior Read-Host
                 # calls) so a stale keystroke doesn't immediately resolve the prompt as 'N'.
-                try { $host.UI.RawUI.FlushInputBuffer() } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+                try { $host.UI.RawUI.FlushInputBuffer() } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
                 $sw = [System.Diagnostics.Stopwatch]::StartNew()
                 Write-Host ('  Install? [Y/N/S=skip remaining] (auto-No in {0}s) ' -f $WU_PROMPT_TIMEOUT_SEC) -NoNewline -ForegroundColor DarkCyan
                 while ($sw.Elapsed.TotalSeconds -lt $WU_PROMPT_TIMEOUT_SEC) {
@@ -193,7 +193,7 @@
 
         if ($useModule) {
             $wuJob = Start-Job -ScriptBlock {
-                param([string[]]$kbs)
+                [string[]]$kbs = $args[0]
                 Import-Module PSWindowsUpdate -ErrorAction Stop
                 # Get-WindowsUpdate -KBArticleID filters the search to the approved KBs before
                 # passing to the installer — prevents -AcceptAll from installing all pending updates.
@@ -203,7 +203,7 @@
         }
         else {
             $wuJob = Start-Job -ScriptBlock {
-                param([string[]]$kbs)
+                [string[]]$kbs = $args[0]
                 $session    = New-Object -ComObject Microsoft.Update.Session
                 $searcher   = $session.CreateUpdateSearcher()
                 # KBArticleID is not a valid WUA search criterion — search all pending and filter in-memory
@@ -519,7 +519,7 @@
                             $suTotalSecs = 300
                             $suDeadline  = [DateTime]::Now.AddSeconds($suTotalSecs)
                             try {
-                                try { $host.UI.RawUI.FlushInputBuffer() } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+                                try { $host.UI.RawUI.FlushInputBuffer() } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
                                 while ([DateTime]::Now -lt $suDeadline) {
                                     $secsLeft = [int]($suDeadline - [DateTime]::Now).TotalSeconds
                                     Write-Progress -Id 2 -Activity ('Exchange SU {0}' -f $su.KB) `

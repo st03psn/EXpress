@@ -1390,9 +1390,9 @@
     }
 
     function Stop-BackgroundJobs {
-        if ($Global:BackgroundJobs -and $Global:BackgroundJobs.Count -gt 0) {
-            Write-MyVerbose "Cleaning up $($Global:BackgroundJobs.Count) background job(s)..."
-            foreach ($Job in $Global:BackgroundJobs) {
+        if ($script:BackgroundJobs -and $script:BackgroundJobs.Count -gt 0) {
+            Write-MyVerbose "Cleaning up $($script:BackgroundJobs.Count) background job(s)..."
+            foreach ($Job in $script:BackgroundJobs) {
                 if ($Job.State -eq 'Running') {
                     # Wait up to 30 seconds for job to finish gracefully
                     $null = $Job | Wait-Job -Timeout 30 -ErrorAction SilentlyContinue
@@ -1405,7 +1405,7 @@
                 Write-MyVerbose ('Cleanup background job: {0} (ID {1}), Output {2}' -f $Job.Name, $Job.Id, $JobOutput)
                 Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue
             }
-            $Global:BackgroundJobs = @()
+            $script:BackgroundJobs = @()
             Write-MyVerbose "Background job cleanup completed."
         }
     }

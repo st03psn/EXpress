@@ -1,4 +1,5 @@
     function Invoke-DocSection-Organisation {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DE', Justification = 'Read by the nested helper functions')]
         param(
             [System.Collections.Generic.List[string]]$Parts,
             [object]$ReportData,
@@ -14,11 +15,11 @@
             if ([bool]$v) { return (L 'aktiviert' 'enabled') }
             return (L 'deaktiviert' 'disabled')
         }
-        function Mask-Ip([string]$text) {
+        function Hide-Ip([string]$text) {
             if (-not $Cust) { return $text }
             $text -replace '\b(10|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b', 'x.x.x.x'
         }
-        function Mask-Val([string]$text) { if ($Cust -and $text) { '[redacted]' } else { $text } }
+        function Hide-Val([string]$text) { if ($Cust -and $text) { '[redacted]' } else { $text } }
 
         $orgD = $ReportData.Org
 
@@ -162,8 +163,8 @@
                     $null = $Parts.Add((New-WdHeading $dag2.Name 3))
                     $dagInfoRows = @(
                         @((L 'Mitglieder' 'Members'), ($dag2.Servers -join ', '))
-                        @('FSW', (Mask-Ip (SafeVal $dag2.WitnessServer)))
-                        @('Alternate FSW', (Mask-Ip (SafeVal $dag2.AlternateWitnessServer)))
+                        @('FSW', (Hide-Ip (SafeVal $dag2.WitnessServer)))
+                        @('Alternate FSW', (Hide-Ip (SafeVal $dag2.AlternateWitnessServer)))
                         @('DAC Mode', (SafeVal $dag2.DatacenterActivationMode))
                         @((L 'Replikationsnetz' 'Replication networks'), (SafeVal ($dag2.ReplicationDagNetwork -join ', ')))
                     )
@@ -194,7 +195,7 @@
                 $enabledSc  = if ($sc.Enabled) { (L 'aktiviert' 'enabled') } else { (L 'deaktiviert' 'disabled') }
                 $reqTlsSc   = Lc ([bool]$sc.RequireTLS) (L 'ja' 'yes') (L 'nein' 'no')
                 $maxMsgSc   = if ($sc.MaxMessageSize) { $sc.MaxMessageSize.ToString() } else { '—' }
-                $scRows.Add(@($sc.Name, ($sc.AddressSpaces -join ', '), (Mask-Ip (SafeVal ($sc.SmartHosts -join ', '))), (Mask-Ip ($sc.SourceTransportServers -join ', ')), (SafeVal $sc.Fqdn '—'), $reqTlsSc, $maxMsgSc, $enabledSc))
+                $scRows.Add(@($sc.Name, ($sc.AddressSpaces -join ', '), (Hide-Ip (SafeVal ($sc.SmartHosts -join ', '))), (Hide-Ip ($sc.SourceTransportServers -join ', ')), (SafeVal $sc.Fqdn '—'), $reqTlsSc, $maxMsgSc, $enabledSc))
             }
             $scEmpty = $scRows.Count -eq 0
             if ($scEmpty) { $scRows.Add(@((L '(keine konfiguriert)' '(none configured)'), '', '', '', '', '', '', '')) }
@@ -308,13 +309,13 @@
                 $intU = if ($intUrls) { ($intUrls | Select-Object -Unique) -join ', ' } else { (L '(nicht gesetzt)' '(not set)') }
                 $extU = if ($extUrls) { ($extUrls | Select-Object -Unique) -join ', ' } else { (L '(nicht gesetzt)' '(not set)') }
                 $consistency = if (($intUrls | Select-Object -Unique).Count -le 1 -and ($extUrls | Select-Object -Unique).Count -le 1) { (L 'konsistent' 'consistent') } else { (L 'ABWEICHUNG' 'DIVERGENT') }
-                $nsRows.Add(@($svc.Name, (Mask-Ip $intU), (Mask-Ip $extU), $consistency))
+                $nsRows.Add(@($svc.Name, (Hide-Ip $intU), (Hide-Ip $extU), $consistency))
             }
             $autodiscoverUrls = @($ReportData.Servers | ForEach-Object { if ($_.AutodiscoverSCP -and $_.AutodiscoverSCP.AutoDiscoverServiceInternalUri) { $_.AutodiscoverSCP.AutoDiscoverServiceInternalUri.ToString() } } | Where-Object { $_ })
             if ($autodiscoverUrls) {
                 $adIn = ($autodiscoverUrls | Select-Object -Unique) -join ', '
                 $adC  = if (($autodiscoverUrls | Select-Object -Unique).Count -le 1) { (L 'konsistent' 'consistent') } else { (L 'ABWEICHUNG' 'DIVERGENT') }
-                $nsRows.Add(@('Autodiscover SCP', (Mask-Ip $adIn), '—', $adC))
+                $nsRows.Add(@('Autodiscover SCP', (Hide-Ip $adIn), '—', $adC))
             }
             $null = $Parts.Add((New-WdTable -Compact -Headers @((L 'Dienst' 'Service'), (L 'Interne URL' 'Internal URL'), (L 'Externe URL' 'External URL'), (L 'Konsistenz' 'Consistency')) -Rows $nsRows.ToArray()))
 
@@ -325,7 +326,7 @@
                 $rgRows = [System.Collections.Generic.List[object[]]]::new()
                 foreach ($rg in $orgD.RoleGroups) {
                     $memStr = if ($rg.Members -and $rg.Members.Count -gt 0) {
-                        ($rg.Members | ForEach-Object { if ($Cust) { ('{0} ({1})' -f (Mask-Val $_.Name), $_.Type) } else { ('{0} ({1})' -f $_.Name, $_.Type) } }) -join '; '
+                        ($rg.Members | ForEach-Object { if ($Cust) { ('{0} ({1})' -f (Hide-Val $_.Name), $_.Type) } else { ('{0} ({1})' -f $_.Name, $_.Type) } }) -join '; '
                     } else { (L '(keine Mitglieder)' '(no members)') }
                     $rgRows.Add(@($rg.Name, (SafeVal $rg.Description), $memStr))
                 }
@@ -380,11 +381,11 @@
     }
 
     function Invoke-DocSection-AntiSpam {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DE', Justification = 'Read by the nested helper functions')]
         param(
             [System.Collections.Generic.List[string]]$Parts,
             [object]$OrgData,
-            [bool]$DE,
-            [bool]$Cust
+            [bool]$DE
         )
         function L([string]$d, [string]$e) { if ($DE) { $d } else { $e } }
         function Lc([bool]$c, [string]$a, [string]$b) { if ($c) { $a } else { $b } }

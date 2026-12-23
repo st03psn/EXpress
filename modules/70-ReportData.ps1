@@ -400,7 +400,7 @@
             Write-Host '    [R] Retry    [S] Skip    (auto-skip in 10:00)' -ForegroundColor Cyan
 
             $choice = $null
-            try { $host.UI.RawUI.FlushInputBuffer() } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+            try { $host.UI.RawUI.FlushInputBuffer() } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
             $deadline = [DateTime]::Now.AddSeconds($TimeoutSec)
             while ([DateTime]::Now -lt $deadline -and -not $choice) {
                 $secsLeft = [int]($deadline - [DateTime]::Now).TotalSeconds

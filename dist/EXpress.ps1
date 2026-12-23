@@ -876,6 +876,7 @@
 
 #>
 [cmdletbinding(DefaultParameterSetName = 'Autopilot')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Input is already plain text (config file, generated password, product key) and is converted here so it is only stored DPAPI-encrypted')]
 param(
     [parameter( Mandatory = $false, ParameterSetName = 'M')]
     [parameter( Mandatory = $false, ParameterSetName = 'NoSetup')]
@@ -915,7 +916,7 @@ param(
     [parameter( Mandatory = $false, ParameterSetName = 'NoSetup')]
     [string]$TargetPath,
     [parameter( Mandatory = $true, ParameterSetName = 'NoSetup')]
-    [switch]$NoSetup = $false,
+    [switch]$NoSetup,
     [parameter( Mandatory = $false, ParameterSetName = 'M')]
     [parameter( Mandatory = $false, ParameterSetName = 'E')]
     [parameter( Mandatory = $false, ParameterSetName = 'NoSetup')]
@@ -1221,17 +1222,13 @@ process {
     $ERR_PROBLEMPACKAGEDL = 1120
     $ERR_PROBLEMPACKAGESETUP = 1121
     $ERR_PROBLEMPACKAGEEXTRACT = 1122
-    $ERR_BADFORESTLEVEL = 1151
     $ERR_BADDOMAINLEVEL = 1152
     $ERR_MISSINGEXCHANGESETUP = 1201
     $ERR_PROBLEMEXCHANGESETUP = 1202
     $ERR_PROBLEMEXCHANGESERVEREXISTS = 1203
     $ERR_EX19EX2013COEXIST = 1204
     $ERR_UNSUPPORTEDEX = 1205
-    $ERR_PREFLIGHTFAILED = 1030
     $ERR_CONFIGEXPORTFAILED = 1031
-    $ERR_CONFIGIMPORTFAILED = 1032
-    $ERR_CERTIMPORTFAILED = 1033
     $ERR_DAGJOIN = 1034
     $ERR_SOURCESERVERCONNECT = 1036
     $ERR_MEACPREPAREAD       = 1037
@@ -1368,9 +1365,9 @@ process {
         }
         # Fallback: highest known CU version <= FileVersion (covers SU builds)
         $res = "Unsupported version (build $FileVersion)"
-        $Versions.GetEnumerator() | Sort-Object -Property { [System.Version]$_.Key } | ForEach-Object {
-            if ( [System.Version]$FileVersion -ge [System.Version]$_.Key) {
-                $res = '{0} (build {1})' -f $_.Value, $FileVersion
+        foreach ($known in ($Versions.GetEnumerator() | Sort-Object -Property { [System.Version]$_.Key })) {
+            if ( [System.Version]$FileVersion -ge [System.Version]$known.Key) {
+                $res = '{0} (build {1})' -f $known.Value, $FileVersion
             }
         }
         return $res
@@ -2095,17 +2092,16 @@ process {
         [CmdletBinding()]
         param
         (
-            [string]$UserName,
-            [string]$ComputerName = $env:COMPUTERNAME,
-            [string]$Password
+            [System.Management.Automation.PSCredential]$Credential,
+            [string]$ComputerName = $env:COMPUTERNAME
         )
-        if (!($UserName) -or !($Password)) {
+        if (!($Credential) -or $Credential.Password.Length -eq 0) {
             Write-Warning 'Test-LocalCredential: Please specify both user name and password'
         }
         else {
             Add-Type -AssemblyName System.DirectoryServices.AccountManagement
             $DS = New-Object System.DirectoryServices.AccountManagement.PrincipalContext('machine', $ComputerName)
-            $DS.ValidateCredentials($UserName, $Password )
+            $DS.ValidateCredentials($Credential.UserName, $Credential.GetNetworkCredential().Password)
         }
     }
 
@@ -2117,7 +2113,8 @@ process {
         try {
             if ( $State['InstallEdge']) {
                 $Username = $FullPlainTextAccount.split("\")[-1]
-                return $( Test-LocalCredential -UserName $Username -Password $PlainTextPassword)
+                $localCred = New-Object System.Management.Automation.PSCredential($Username, (ConvertTo-SecureString $State['AdminPassword']))
+                return $( Test-LocalCredential -Credential $localCred)
             }
             else {
                 $dc = New-Object DirectoryServices.DirectoryEntry( $Null, $FullPlainTextAccount, $PlainTextPassword)
@@ -2471,10 +2468,10 @@ process {
 
     function Add-BackgroundJob {
         param([System.Management.Automation.Job]$Job)
-        if (-not $Global:BackgroundJobs) { $Global:BackgroundJobs = @() }
+        if (-not $script:BackgroundJobs) { $script:BackgroundJobs = @() }
         # Prune completed/failed/stopped jobs to prevent unbounded list growth
-        $Global:BackgroundJobs = @($Global:BackgroundJobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
-        $Global:BackgroundJobs += $Job
+        $script:BackgroundJobs = @($script:BackgroundJobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
+        $script:BackgroundJobs += $Job
     }
 
     function New-LDAPSearch {
@@ -2694,7 +2691,7 @@ process {
         }
     }
 
-    function Reconnect-ExchangeSession {
+    function Restore-ExchangeSession {
         # After W3SVC restarts (ECC/CBC/AMSI), the implicit-remoting PS session that
         # Exchange cmdlets use gets disconnected. Remove the dead session and reconnect.
         Write-MyVerbose 'Reconnecting Exchange PS session after IIS restart'
@@ -3921,8 +3918,8 @@ $($htmlRows -join "`n")
                 $params = @{ Identity = ('{0}\Rpc (Default Web Site)' -f $localServer) }
                 if ($oa.InternalHostname) { $params['InternalHostname'] = $oa.InternalHostname.ToString() }
                 if ($oa.ExternalHostname) { $params['ExternalHostname'] = $oa.ExternalHostname.ToString() }
-                if ($oa.InternalClientsRequireSsl -ne $null) { $params['InternalClientsRequireSsl'] = $oa.InternalClientsRequireSsl }
-                if ($oa.ExternalClientsRequireSsl -ne $null) { $params['ExternalClientsRequireSsl'] = $oa.ExternalClientsRequireSsl }
+                if ($null -ne $oa.InternalClientsRequireSsl) { $params['InternalClientsRequireSsl'] = $oa.InternalClientsRequireSsl }
+                if ($null -ne $oa.ExternalClientsRequireSsl) { $params['ExternalClientsRequireSsl'] = $oa.ExternalClientsRequireSsl }
                 Set-OutlookAnywhere @params -ErrorAction Stop
                 Write-MyVerbose 'Configured Outlook Anywhere settings'
             }
@@ -4074,7 +4071,7 @@ $($htmlRows -join "`n")
             Write-MyOutput ('Enter folder for log cleanup script [{0}] (ENTER = default, S = skip, auto-accept in 2 min):' -f $defaultScriptFolder)
             $inputBuffer = ''
             try {
-                try { $host.UI.RawUI.FlushInputBuffer() } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+                try { $host.UI.RawUI.FlushInputBuffer() } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
                 $totalSecs = 120
                 $deadline = [DateTime]::Now.AddSeconds($totalSecs)
                 while ([DateTime]::Now -lt $deadline) {
@@ -4125,7 +4122,6 @@ $($htmlRows -join "`n")
         }
 
         $scriptPath = Join-Path $scriptFolder 'Invoke-ExchangeLogCleanup.ps1'
-        $logFolder  = Join-Path $scriptFolder 'logs'
 
         $cleanupScript = @"
 # Exchange Log Cleanup Script — generated by EXpress.ps1
@@ -5093,8 +5089,8 @@ Write-Log 'Exchange log cleanup finished'
         $dlDomain       = $State['DownloadDomain']
         $nsResolves     = $false
         $dlResolves     = $false
-        try { [System.Net.Dns]::GetHostEntry($ns) | Out-Null; $nsResolves = $true } catch { } # intentional: exception = not resolvable; handled below
-        if ($dlDomain) { try { [System.Net.Dns]::GetHostEntry($dlDomain) | Out-Null; $dlResolves = $true } catch { } } # intentional: same
+        try { [System.Net.Dns]::GetHostEntry($ns) | Out-Null; $nsResolves = $true } catch { Write-Debug 'Not resolvable; handled below' }
+        if ($dlDomain) { try { [System.Net.Dns]::GetHostEntry($dlDomain) | Out-Null; $dlResolves = $true } catch { Write-Debug 'Not resolvable; handled below' } }
         if (-not $nsResolves) {
             Write-MyVerbose ('Namespace {0} not resolvable — adding temporary hosts entry to suppress VDir confirmation prompt' -f $ns)
             $hostsBackup = [System.IO.File]::ReadAllBytes($hostsFile)
@@ -6111,7 +6107,7 @@ Write-Log 'Exchange log cleanup finished'
             Write-Host '    [R] Retry    [S] Skip    (auto-skip in 10:00)' -ForegroundColor Cyan
 
             $choice = $null
-            try { $host.UI.RawUI.FlushInputBuffer() } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+            try { $host.UI.RawUI.FlushInputBuffer() } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
             $deadline = [DateTime]::Now.AddSeconds($TimeoutSec)
             while ([DateTime]::Now -lt $deadline -and -not $choice) {
                 $secsLeft = [int]($deadline - [DateTime]::Now).TotalSeconds
@@ -6337,7 +6333,6 @@ Write-Log 'Exchange log cleanup finished'
             if ($dbs) {
                 $dbs | ForEach-Object {
                     $mounted = if ($null -ne $_.Mounted) { $_.Mounted } else { $null }
-                    $mountedText  = if ($null -eq $mounted) { 'Unknown' } elseif ($mounted) { 'Mounted' } else { 'Dismounted' }
                     $mountedBadge = if ($null -eq $mounted) { Format-Badge 'Unknown' 'na' } elseif ($mounted) { Format-Badge 'Mounted' 'ok' } else { Format-Badge 'Dismounted' 'warn' }
                     $dbRows.Add(('<tr><td>{0}</td><td><code>{1}</code></td><td><code>{2}</code></td><td>{3}</td></tr>' -f $_.Name, $_.EdbFilePath, $_.LogFolderPath, $mountedBadge))
                 }
@@ -7008,6 +7003,7 @@ footer{background:var(--primary);color:#888;padding:16px 40px;font-size:12px;tex
     # Pure PowerShell, no Office/COM required. PS2Exe-safe.
 
     function Invoke-DocSection-Organisation {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DE', Justification = 'Read by the nested helper functions')]
         param(
             [System.Collections.Generic.List[string]]$Parts,
             [object]$ReportData,
@@ -7023,11 +7019,11 @@ footer{background:var(--primary);color:#888;padding:16px 40px;font-size:12px;tex
             if ([bool]$v) { return (L 'aktiviert' 'enabled') }
             return (L 'deaktiviert' 'disabled')
         }
-        function Mask-Ip([string]$text) {
+        function Hide-Ip([string]$text) {
             if (-not $Cust) { return $text }
             $text -replace '\b(10|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b', 'x.x.x.x'
         }
-        function Mask-Val([string]$text) { if ($Cust -and $text) { '[redacted]' } else { $text } }
+        function Hide-Val([string]$text) { if ($Cust -and $text) { '[redacted]' } else { $text } }
 
         $orgD = $ReportData.Org
 
@@ -7171,8 +7167,8 @@ footer{background:var(--primary);color:#888;padding:16px 40px;font-size:12px;tex
                     $null = $Parts.Add((New-WdHeading $dag2.Name 3))
                     $dagInfoRows = @(
                         @((L 'Mitglieder' 'Members'), ($dag2.Servers -join ', '))
-                        @('FSW', (Mask-Ip (SafeVal $dag2.WitnessServer)))
-                        @('Alternate FSW', (Mask-Ip (SafeVal $dag2.AlternateWitnessServer)))
+                        @('FSW', (Hide-Ip (SafeVal $dag2.WitnessServer)))
+                        @('Alternate FSW', (Hide-Ip (SafeVal $dag2.AlternateWitnessServer)))
                         @('DAC Mode', (SafeVal $dag2.DatacenterActivationMode))
                         @((L 'Replikationsnetz' 'Replication networks'), (SafeVal ($dag2.ReplicationDagNetwork -join ', ')))
                     )
@@ -7203,7 +7199,7 @@ footer{background:var(--primary);color:#888;padding:16px 40px;font-size:12px;tex
                 $enabledSc  = if ($sc.Enabled) { (L 'aktiviert' 'enabled') } else { (L 'deaktiviert' 'disabled') }
                 $reqTlsSc   = Lc ([bool]$sc.RequireTLS) (L 'ja' 'yes') (L 'nein' 'no')
                 $maxMsgSc   = if ($sc.MaxMessageSize) { $sc.MaxMessageSize.ToString() } else { '—' }
-                $scRows.Add(@($sc.Name, ($sc.AddressSpaces -join ', '), (Mask-Ip (SafeVal ($sc.SmartHosts -join ', '))), (Mask-Ip ($sc.SourceTransportServers -join ', ')), (SafeVal $sc.Fqdn '—'), $reqTlsSc, $maxMsgSc, $enabledSc))
+                $scRows.Add(@($sc.Name, ($sc.AddressSpaces -join ', '), (Hide-Ip (SafeVal ($sc.SmartHosts -join ', '))), (Hide-Ip ($sc.SourceTransportServers -join ', ')), (SafeVal $sc.Fqdn '—'), $reqTlsSc, $maxMsgSc, $enabledSc))
             }
             $scEmpty = $scRows.Count -eq 0
             if ($scEmpty) { $scRows.Add(@((L '(keine konfiguriert)' '(none configured)'), '', '', '', '', '', '', '')) }
@@ -7317,13 +7313,13 @@ footer{background:var(--primary);color:#888;padding:16px 40px;font-size:12px;tex
                 $intU = if ($intUrls) { ($intUrls | Select-Object -Unique) -join ', ' } else { (L '(nicht gesetzt)' '(not set)') }
                 $extU = if ($extUrls) { ($extUrls | Select-Object -Unique) -join ', ' } else { (L '(nicht gesetzt)' '(not set)') }
                 $consistency = if (($intUrls | Select-Object -Unique).Count -le 1 -and ($extUrls | Select-Object -Unique).Count -le 1) { (L 'konsistent' 'consistent') } else { (L 'ABWEICHUNG' 'DIVERGENT') }
-                $nsRows.Add(@($svc.Name, (Mask-Ip $intU), (Mask-Ip $extU), $consistency))
+                $nsRows.Add(@($svc.Name, (Hide-Ip $intU), (Hide-Ip $extU), $consistency))
             }
             $autodiscoverUrls = @($ReportData.Servers | ForEach-Object { if ($_.AutodiscoverSCP -and $_.AutodiscoverSCP.AutoDiscoverServiceInternalUri) { $_.AutodiscoverSCP.AutoDiscoverServiceInternalUri.ToString() } } | Where-Object { $_ })
             if ($autodiscoverUrls) {
                 $adIn = ($autodiscoverUrls | Select-Object -Unique) -join ', '
                 $adC  = if (($autodiscoverUrls | Select-Object -Unique).Count -le 1) { (L 'konsistent' 'consistent') } else { (L 'ABWEICHUNG' 'DIVERGENT') }
-                $nsRows.Add(@('Autodiscover SCP', (Mask-Ip $adIn), '—', $adC))
+                $nsRows.Add(@('Autodiscover SCP', (Hide-Ip $adIn), '—', $adC))
             }
             $null = $Parts.Add((New-WdTable -Compact -Headers @((L 'Dienst' 'Service'), (L 'Interne URL' 'Internal URL'), (L 'Externe URL' 'External URL'), (L 'Konsistenz' 'Consistency')) -Rows $nsRows.ToArray()))
 
@@ -7334,7 +7330,7 @@ footer{background:var(--primary);color:#888;padding:16px 40px;font-size:12px;tex
                 $rgRows = [System.Collections.Generic.List[object[]]]::new()
                 foreach ($rg in $orgD.RoleGroups) {
                     $memStr = if ($rg.Members -and $rg.Members.Count -gt 0) {
-                        ($rg.Members | ForEach-Object { if ($Cust) { ('{0} ({1})' -f (Mask-Val $_.Name), $_.Type) } else { ('{0} ({1})' -f $_.Name, $_.Type) } }) -join '; '
+                        ($rg.Members | ForEach-Object { if ($Cust) { ('{0} ({1})' -f (Hide-Val $_.Name), $_.Type) } else { ('{0} ({1})' -f $_.Name, $_.Type) } }) -join '; '
                     } else { (L '(keine Mitglieder)' '(no members)') }
                     $rgRows.Add(@($rg.Name, (SafeVal $rg.Description), $memStr))
                 }
@@ -7389,11 +7385,11 @@ footer{background:var(--primary);color:#888;padding:16px 40px;font-size:12px;tex
     }
 
     function Invoke-DocSection-AntiSpam {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DE', Justification = 'Read by the nested helper functions')]
         param(
             [System.Collections.Generic.List[string]]$Parts,
             [object]$OrgData,
-            [bool]$DE,
-            [bool]$Cust
+            [bool]$DE
         )
         function L([string]$d, [string]$e) { if ($DE) { $d } else { $e } }
         function Lc([bool]$c, [string]$a, [string]$b) { if ($c) { $a } else { $b } }
@@ -7992,11 +7988,11 @@ $body
         Write-MyVerbose 'Collecting installation report data'
         $rd = Get-InstallationReportData -Scope $scope -IncludeServers $includeFilter
 
-        function Mask-Ip([string]$text) {
+        function Hide-Ip([string]$text) {
             if (-not $cust) { return $text }
             $text -replace '\b(10|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b', 'x.x.x.x'
         }
-        function Mask-Val([string]$text) { if ($cust -and $text) { '[redacted]' } else { $text } }
+        function Hide-Val([string]$text) { if ($cust -and $text) { '[redacted]' } else { $text } }
         function SafeVal([object]$v, [string]$fallback = '') { if ($null -eq $v -or "$v" -eq '') { $fallback } else { "$v" } }
         # L / Lc: language helper. PS 5.1 cannot use (if ...) as a command argument; these helpers keep call sites compact.
         function L([string]$d, [string]$e) { if ($DE) { $d } else { $e } }
@@ -8061,8 +8057,8 @@ $body
                 $rows.Add(@((L 'Auslagerungsdatei' 'Page file'), ('{0} — Init: {1} MB / Max: {2} MB — {3}: {4} MB' -f $pf.Name, $pf.InitialSize, $pf.MaximumSize, (L 'Empfehlung RAM+10MB' 'Recommended RAM+10MB'), $recMB)))
             }
             foreach ($nic in $remData.NICs) {
-                $ips = if ($nic.IPAddress) { (Mask-Ip ($nic.IPAddress -join ', ')) } else { (L '(keine IP)' '(no IP)') }
-                $dns = if ($nic.DNSServerSearchOrder) { (Mask-Ip ($nic.DNSServerSearchOrder -join ', ')) } else { (L '(nicht gesetzt)' '(not set)') }
+                $ips = if ($nic.IPAddress) { (Hide-Ip ($nic.IPAddress -join ', ')) } else { (L '(keine IP)' '(no IP)') }
+                $dns = if ($nic.DNSServerSearchOrder) { (Hide-Ip ($nic.DNSServerSearchOrder -join ', ')) } else { (L '(nicht gesetzt)' '(not set)') }
                 $rows.Add(@(('NIC: {0}' -f $nic.Description), ('{0} — DNS: {1}' -f $ips, $dns)))
             }
             if ($remData.NICDrivers -and $remData.NICDrivers.Count -gt 0) {
@@ -8195,10 +8191,10 @@ $body
             $paramRows.Add(@('Namespace',                        (SafeVal $State['Namespace']       '—')))
             $paramRows.Add(@('OWA Download Domain',              (SafeVal $State['DownloadDomain']  '—')))
             $paramRows.Add(@('DAG',                              (SafeVal $State['DAGName']         '—')))
-            $paramRows.Add(@((L 'Zertifikatspfad' 'Certificate path'), (Mask-Val (SafeVal $State['CertificatePath'] '—'))))
+            $paramRows.Add(@((L 'Zertifikatspfad' 'Certificate path'), (Hide-Val (SafeVal $State['CertificatePath'] '—'))))
             $logRet = if ($State['LogRetentionDays']) { '{0} {1}' -f $State['LogRetentionDays'], (L 'Tage' 'days') } else { '—' }
             $paramRows.Add(@((L 'Log-Aufbewahrung' 'Log retention'), $logRet))
-            $relayStr = if ($State['RelaySubnets']) { Mask-Ip (($State['RelaySubnets'] -join ', ')) } else { '—' }
+            $relayStr = if ($State['RelaySubnets']) { Hide-Ip (($State['RelaySubnets'] -join ', ')) } else { '—' }
             $paramRows.Add(@((L 'Relay-Subnetze' 'Relay subnets'), $relayStr))
             $paramRows.Add(@((L 'Modus' 'Mode'), $modeText))
             $paramRows.Add(@((L 'Logdatei' 'Log file'), (SafeVal $State['TranscriptFile'])))
@@ -8227,7 +8223,7 @@ $body
             $fsmoRoles[(L 'PDC Emulator' 'PDC Emulator')] = $domain.PdcRoleOwner.Name
             $fsmoRoles[(L 'RID Master' 'RID Master')] = $domain.RidRoleOwner.Name
             $fsmoRoles[(L 'Infrastructure Master' 'Infrastructure Master')] = $domain.InfrastructureRoleOwner.Name
-            foreach ($role in $fsmoRoles.Keys) { $adRows.Add(@($role, (Mask-Ip $fsmoRoles[$role]))) }
+            foreach ($role in $fsmoRoles.Keys) { $adRows.Add(@($role, (Hide-Ip $fsmoRoles[$role]))) }
         } catch { Write-MyVerbose ('FSMO role query failed: {0}' -f $_) }
         if ($adRows.Count -eq 0) { $adRows.Add(@((L '(AD-Daten nicht abrufbar)' '(AD data not available)'), '')) }
         $null = $parts.Add((New-WdTable -Headers @((L 'Eigenschaft' 'Property'), (L 'Wert' 'Value')) -Rows $adRows.ToArray()))
@@ -8300,7 +8296,7 @@ $body
                 foreach ($rc in $srvD.ReceiveConnectors) {
                     $reqTlsRc = Lc ([bool]$rc.RequireTLS) (L 'ja' 'yes') (L 'nein' 'no')
                     $maxMsgRc = if ($rc.MaxMessageSize) { $rc.MaxMessageSize.ToString() } else { '—' }
-                    $rcNetRows.Add(@($rc.Name, (Mask-Ip ($rc.Bindings -join ', ')), (Mask-Ip ($rc.RemoteIPRanges -join ', ')), (SafeVal $rc.Fqdn '—')))
+                    $rcNetRows.Add(@($rc.Name, (Hide-Ip ($rc.Bindings -join ', ')), (Hide-Ip ($rc.RemoteIPRanges -join ', ')), (SafeVal $rc.Fqdn '—')))
                     $rcSecRows.Add(@($rc.Name, $rc.AuthMechanism, $rc.PermissionGroups, $reqTlsRc, $maxMsgRc))
                 }
                 if ($rcNetRows.Count -eq 0) {
@@ -8359,8 +8355,8 @@ $body
             Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' } | ForEach-Object { $nicIPs[$_.InterfaceAlias] = ('{0}/{1}' -f $_.IPAddress, $_.PrefixLength) }
             Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' -and $_.ServerAddresses } | ForEach-Object { $nicDNS[$_.InterfaceAlias] = ($_.ServerAddresses -join ', ') }
             foreach ($nic in ($nicIPs.Keys | Sort-Object)) {
-                $ip2  = Mask-Ip $nicIPs[$nic]
-                $dns2 = if ($nicDNS[$nic]) { Mask-Ip $nicDNS[$nic] } else { (L '(nicht gesetzt)' '(not set)') }
+                $ip2  = Hide-Ip $nicIPs[$nic]
+                $dns2 = if ($nicDNS[$nic]) { Hide-Ip $nicDNS[$nic] } else { (L '(nicht gesetzt)' '(not set)') }
                 $netRows.Add(@(('NIC: {0}' -f $nic), ('{0} — DNS: {1}' -f $ip2, $dns2)))
             }
         } catch { Write-MyVerbose ('NIC / DNS query failed: {0}' -f $_) }
@@ -8412,7 +8408,6 @@ $body
         }
         if ($authDomainNames.Count -eq 0) { $authDomainNames.Add('<domain>') }
         $dnsManual  = L '(bitte manuell ergänzen)' '(please fill in manually)'
-        $dnsInvalid = L '(nicht auflösbar — bitte manuell ergänzen)' '(not resolvable — please fill in manually)'
         foreach ($d in $authDomainNames) {
             $d = [string]$d
             # Autodiscover A/CNAME: points to the configured namespace
@@ -8601,7 +8596,7 @@ $body
         # Pull authoritative values from Exchange where available; fall back to registry-only hints otherwise.
         $epaState = '(unknown)'
         try {
-            $epAuthDirs = @(Get-ExchangeServer $env:COMPUTERNAME -ErrorAction Stop | Out-Null)  # ensure EMS available
+            $null = Get-ExchangeServer $env:COMPUTERNAME -ErrorAction Stop  # ensure EMS available
             $vdAuth = @()
             try { Get-OwaVirtualDirectory -Server $env:COMPUTERNAME -ErrorAction Stop       | ForEach-Object { $vdAuth += ('OWA={0}'        -f $_.ExtendedProtectionTokenChecking) } } catch { Write-MyVerbose ('Get-OwaVirtualDirectory (EPA) failed: {0}' -f $_) }
             try { Get-EcpVirtualDirectory -Server $env:COMPUTERNAME -ErrorAction Stop       | ForEach-Object { $vdAuth += ('ECP={0}'        -f $_.ExtendedProtectionTokenChecking) } } catch { Write-MyVerbose ('Get-EcpVirtualDirectory (EPA) failed: {0}' -f $_) }
@@ -8757,7 +8752,7 @@ $body
         )))
 
         # ── 9. Anti-Spam / Agents (lokal) ─────────────────────────────────────────
-        Invoke-DocSection-AntiSpam -Parts $parts -OrgData $orgD -DE $DE -Cust $cust
+        Invoke-DocSection-AntiSpam -Parts $parts -OrgData $orgD -DE $DE
 
         # ── 10. Backup- & DR-Readiness (lokal) ────────────────────────────────────
         $null = $parts.Add((New-WdHeading (L '10. Backup- und DR-Readiness' '10. Backup and DR Readiness') 1))
@@ -9309,9 +9304,9 @@ $body
         $statusMsg = ''
 
         $useRawKey = $false
-        try { $null = $host.UI.RawUI.KeyAvailable; $useRawKey = $true } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+        try { $null = $host.UI.RawUI.KeyAvailable; $useRawKey = $true } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
 
-        function Draw-OptimizationMenu {
+        function Show-OptimizationMenu {
             param([string]$Status = '', [string]$LastKey = '')
             Clear-Host
             Write-Host ('=' * 62) -ForegroundColor Cyan
@@ -9375,7 +9370,7 @@ $body
         }
 
         while ($true) {
-            Draw-OptimizationMenu -Status $statusMsg -LastKey $lastKey
+            Show-OptimizationMenu -Status $statusMsg -LastKey $lastKey
             $statusMsg = ''
 
             if ($useRawKey) {
@@ -9568,10 +9563,10 @@ $body
             $WU_PROMPT_TIMEOUT_SEC = 120
             Write-Host ('{0}' -f $label) -ForegroundColor Cyan
             $ans = ''
-            if ($host.UI.RawUI -and $host.UI.RawUI.KeyAvailable -ne $null) {
+            if ($host.UI.RawUI -and $null -ne $host.UI.RawUI.KeyAvailable) {
                 # Flush any buffered keystrokes (e.g. from credential prompts or prior Read-Host
                 # calls) so a stale keystroke doesn't immediately resolve the prompt as 'N'.
-                try { $host.UI.RawUI.FlushInputBuffer() } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+                try { $host.UI.RawUI.FlushInputBuffer() } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
                 $sw = [System.Diagnostics.Stopwatch]::StartNew()
                 Write-Host ('  Install? [Y/N/S=skip remaining] (auto-No in {0}s) ' -f $WU_PROMPT_TIMEOUT_SEC) -NoNewline -ForegroundColor DarkCyan
                 while ($sw.Elapsed.TotalSeconds -lt $WU_PROMPT_TIMEOUT_SEC) {
@@ -9614,7 +9609,7 @@ $body
 
         if ($useModule) {
             $wuJob = Start-Job -ScriptBlock {
-                param([string[]]$kbs)
+                [string[]]$kbs = $args[0]
                 Import-Module PSWindowsUpdate -ErrorAction Stop
                 # Get-WindowsUpdate -KBArticleID filters the search to the approved KBs before
                 # passing to the installer — prevents -AcceptAll from installing all pending updates.
@@ -9624,7 +9619,7 @@ $body
         }
         else {
             $wuJob = Start-Job -ScriptBlock {
-                param([string[]]$kbs)
+                [string[]]$kbs = $args[0]
                 $session    = New-Object -ComObject Microsoft.Update.Session
                 $searcher   = $session.CreateUpdateSearcher()
                 # KBArticleID is not a valid WUA search criterion — search all pending and filter in-memory
@@ -9940,7 +9935,7 @@ $body
                             $suTotalSecs = 300
                             $suDeadline  = [DateTime]::Now.AddSeconds($suTotalSecs)
                             try {
-                                try { $host.UI.RawUI.FlushInputBuffer() } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+                                try { $host.UI.RawUI.FlushInputBuffer() } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
                                 while ([DateTime]::Now -lt $suDeadline) {
                                     $secsLeft = [int]($suDeadline - [DateTime]::Now).TotalSeconds
                                     Write-Progress -Id 2 -Activity ('Exchange SU {0}' -f $su.KB) `
@@ -10096,7 +10091,6 @@ $body
         # Run CSS-Exchange Add-PermissionForEMT.ps1 if available (pre-stage in sources\).
         # This script was removed from CSS-Exchange releases; only runs if the file is pre-staged.
         $emtScript = Join-Path $State['SourcesPath'] 'Add-PermissionForEMT.ps1'
-        $emtUrl = $null   # no longer available from CSS-Exchange releases
         if (Test-Path $emtScript) {
             try {
                 Write-MyStep -Label 'EMT permissions' -Value 'running Add-PermissionForEMT.ps1' -Status Run
@@ -11573,9 +11567,9 @@ $body
     }
 
     function Stop-BackgroundJobs {
-        if ($Global:BackgroundJobs -and $Global:BackgroundJobs.Count -gt 0) {
-            Write-MyVerbose "Cleaning up $($Global:BackgroundJobs.Count) background job(s)..."
-            foreach ($Job in $Global:BackgroundJobs) {
+        if ($script:BackgroundJobs -and $script:BackgroundJobs.Count -gt 0) {
+            Write-MyVerbose "Cleaning up $($script:BackgroundJobs.Count) background job(s)..."
+            foreach ($Job in $script:BackgroundJobs) {
                 if ($Job.State -eq 'Running') {
                     # Wait up to 30 seconds for job to finish gracefully
                     $null = $Job | Wait-Job -Timeout 30 -ErrorAction SilentlyContinue
@@ -11588,7 +11582,7 @@ $body
                 Write-MyVerbose ('Cleanup background job: {0} (ID {1}), Output {2}' -f $Job.Name, $Job.Id, $JobOutput)
                 Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue
             }
-            $Global:BackgroundJobs = @()
+            $script:BackgroundJobs = @()
             Write-MyVerbose "Background job cleanup completed."
         }
     }
@@ -11767,8 +11761,27 @@ $body
         }
     }
 
+    function Get-AdvancedMenuPage {
+        # Groups categories into menu pages: at most two per page, and never more than
+        # 26 entries, because every entry needs its own letter A-Z.
+        param([array]$Categories, [hashtable]$Visible)
+        $page  = @()
+        $count = 0
+        foreach ($cat in $Categories) {
+            $n = @($Visible[$cat.Key]).Count
+            if ($page.Count -gt 0 -and ($page.Count -ge 2 -or ($count + $n) -gt 26)) {
+                @{ Cats = $page }
+                $page  = @()
+                $count = 0
+            }
+            $page  += $cat
+            $count += $n
+        }
+        if ($page.Count -gt 0) { @{ Cats = $page } }
+    }
+
     function Show-AdvancedMenu {
-        # Interactive Advanced Configuration menu. 2 categories per page (~3 pages total).
+        # Interactive Advanced Configuration menu. Up to 2 categories per page (see Get-AdvancedMenuPage).
         # Navigation uses Enter / Backspace / 0 / Esc — never letter keys — so all
         # A-Z letters are available for toggling items without conflicts.
         # Returns a hashtable @{Name=bool} of all toggle states, or $null on cancel.
@@ -11802,18 +11815,13 @@ $body
             $visible[$entry.Category] += ,$name
         }
 
-        # Build pages: 2 non-empty categories per page.
+        # Build pages from the non-empty categories.
         $activeCats = @($categoryDefs | Where-Object { $visible[$_.Key].Count -gt 0 })
         if ($activeCats.Count -eq 0) { Write-MyVerbose 'No advanced features applicable'; return $sel }
-        $pages = @()
-        for ($i = 0; $i -lt $activeCats.Count; $i += 2) {
-            $pg = @($activeCats[$i])
-            if ($i + 1 -lt $activeCats.Count) { $pg += $activeCats[$i + 1] }
-            $pages += ,@{ Cats = $pg }
-        }
+        $pages = @(Get-AdvancedMenuPage -Categories $activeCats -Visible $visible)
 
         $useRawKey = $false
-        try { $null = $host.UI.RawUI.KeyAvailable; $useRawKey = $true } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+        try { $null = $host.UI.RawUI.KeyAvailable; $useRawKey = $true } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
 
         $pageIdx   = 0
         $lastName  = ''
@@ -12141,7 +12149,7 @@ $body
             Write-Host $Line -ForegroundColor $Color
         }
 
-        function Draw-Menu {
+        function Show-Menu {
             param([int]$Mode, [hashtable]$ToggState, [string]$StatusMsg = '', [array]$ExtraDisabled = @(), [int]$AdvCount = 0)
             Clear-Host
             Write-MenuLine ('=' * 60) Cyan
@@ -12190,7 +12198,7 @@ $body
 
         # --- Step 1: Mode selection ---
         while ($selectedMode -lt 1 -or $selectedMode -gt 7) {
-            Draw-Menu -Mode $selectedMode -ToggState $toggleState -AdvCount $advancedFeatures.Count
+            Show-Menu -Mode $selectedMode -ToggState $toggleState -AdvCount $advancedFeatures.Count
             $raw = Read-Host '  Mode [1-7]'
             if ($raw -match '^[1-7]$') {
                 $selectedMode = [int]$raw
@@ -12212,12 +12220,12 @@ $body
         try {
             $null = $host.UI.RawUI.KeyAvailable  # throws if RawUI is not available
             $useRawKey = $true
-        } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+        } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
 
         $statusMsg = ''
         while ($true) {
             $dynDisabled = Get-DynamicDisabled $toggleState
-            Draw-Menu -Mode $selectedMode -ToggState $toggleState -StatusMsg $statusMsg -ExtraDisabled $dynDisabled -AdvCount $advancedFeatures.Count
+            Show-Menu -Mode $selectedMode -ToggState $toggleState -StatusMsg $statusMsg -ExtraDisabled $dynDisabled -AdvCount $advancedFeatures.Count
             $statusMsg = ''
 
             if ($useRawKey) {
@@ -12575,7 +12583,7 @@ $body
             # N or anything else = restart from mode selection
             $selectedMode = 0
             while ($selectedMode -lt 1 -or $selectedMode -gt 7) {
-                Draw-Menu -Mode $selectedMode -ToggState $toggleState
+                Show-Menu -Mode $selectedMode -ToggState $toggleState
                 $raw = Read-Host '  Mode [1-7]'
                 if ($raw -match '^[1-7]$') { $selectedMode = [int]$raw }
             }
@@ -12626,7 +12634,7 @@ $body
         New-Item -Path $State['ReportsPath'] -ItemType Directory -Force | Out-Null
     }
 
-    $BackgroundJobs = @()
+    $script:BackgroundJobs = @()
 
     Register-EngineEvent -SourceIdentifier PowerShell.Exiting -Action {
         Stop-BackgroundJobs
@@ -12929,7 +12937,7 @@ $body
             elseif ($cfgLang) {
                 $Language = $cfgLang.ToUpperInvariant()
             }
-            elseif ($cfgGerman -ne $null -and [bool]$cfgGerman) {
+            elseif ($null -ne $cfgGerman -and [bool]$cfgGerman) {
                 $Language = 'DE'
             }
             $DocumentScope        = Get-CfgValue 'DocumentScope'  $DocumentScope
@@ -14040,7 +14048,7 @@ $body
                 # and MSExchangeFrontEndTransport was just started above — both kill any existing
                 # Exchange implicit-remoting session. Reconnect before the first EMS cmdlet.
                 if (-not $State['InstallEdge']) {
-                    Reconnect-ExchangeSession
+                    Restore-ExchangeSession
                 }
 
                 # Load Exchange PS module once for all Phase 6 operations

@@ -261,9 +261,9 @@
         $statusMsg = ''
 
         $useRawKey = $false
-        try { $null = $host.UI.RawUI.KeyAvailable; $useRawKey = $true } catch { } # intentional: RawUI unavailable in PS2Exe/redirected hosts
+        try { $null = $host.UI.RawUI.KeyAvailable; $useRawKey = $true } catch { Write-Debug 'RawUI unavailable (PS2Exe / redirected host)' }
 
-        function Draw-OptimizationMenu {
+        function Show-OptimizationMenu {
             param([string]$Status = '', [string]$LastKey = '')
             Clear-Host
             Write-Host ('=' * 62) -ForegroundColor Cyan
@@ -327,7 +327,7 @@
         }
 
         while ($true) {
-            Draw-OptimizationMenu -Status $statusMsg -LastKey $lastKey
+            Show-OptimizationMenu -Status $statusMsg -LastKey $lastKey
             $statusMsg = ''
 
             if ($useRawKey) {

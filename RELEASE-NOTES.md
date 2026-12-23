@@ -6,6 +6,18 @@ Full version history for EXpress. See [README.md](README.md) for overview and qu
 
 ---
 
+## Unreleased
+
+### Script fixes
+
+- **Advanced menu: entries without a letter** — on Windows Server 2022+ the first page held 28 entries, so the last two (`Harden SMTP banner`, `SMTP Protocol Logging`) could not be toggled. A page now holds at most 26 entries; the menu has four pages.
+
+### Maintenance
+
+- All PSScriptAnalyzer findings resolved, so the Merge Guard workflow passes again. No intended change in behaviour.
+
+---
+
 ## v1.4.0 (2026-12-23) — feature release
 
 ### New features
