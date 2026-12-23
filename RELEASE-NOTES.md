@@ -6,6 +6,28 @@ Full version history for EXpress. See [README.md](README.md) for overview and qu
 
 ---
 
+## v1.4.0 (2026-12-23) — feature release
+
+### New features
+
+- **Exchange SE CU1 support** — build 15.02.2956.004 (KB5086984) is recognised as an install and upgrade target.
+- **Prerequisites for SE CU1+** — Visual C++ v14 is installed instead of VC++ 2012/2013, and UCMA 4.0 is no longer installed. Exchange 2016, 2019 and SE RTM are unchanged.
+- **Product key on upgrade** — upgrading to SE CU1+ requires a new SE key; `-LicenseKey` is passed to setup and redacted in the log. Without a key the upgrade continues in 180-day evaluation mode, with a warning.
+- **Current Security Updates** — SE CU1 KB5133456 and SE RTM KB5133455 (December 2026); Exchange 2019 CU15 KB5066367, CU14 KB5066368 and Exchange 2016 CU23 KB5066369 (October 2025, the last public SUs). Later 2019/2016 SUs require ESU and are used when the installer is placed in `sources\`.
+- **SU installation without forced reboot** — the MSP embedded in the SU package is installed with `/norestart`; packages without a valid Microsoft signature are rejected. Falls back to the original installer.
+- **`RemoveObsoletePrereqs` (opt-in)** — removes UCMA 4.0, its speech components and VC++ 2012/2013 x64 once SE CU1+ is installed.
+- **`SmtpTLS13` (opt-in)** — outbound SMTP TLS 1.3 via `FrontendProxyEnabled` on Send Connectors whose source servers all run SE CU1+; registry value on Edge. Requires Windows Server 2022+. Inbound is on by default in CU1.
+- **`BlockOldEAS` (opt-in)** — organization-wide block of ActiveSync protocol versions older than 16.1.
+
+### Script fixes
+
+- **In-place upgrade was never executed** — Phase 4 skipped setup whenever Exchange was already installed, even with newer media. Setup now runs in upgrade mode when the installed build is older, and the resulting build is verified. Put DAG members into maintenance mode first; EXpress does not do this.
+- **Defender exclusions** — several process exclusions (search, POP/IMAP, content filter) had wrong paths and never applied. The list now follows the Microsoft documentation per role and includes the actual database and log folders.
+- **LicenseKey in the state file** — now DPAPI-encrypted instead of plain text. Delete state files from earlier versions that still contain a key.
+- **HealthChecker SU lookup** — CU names repeat across Exchange versions; the lookup now also matches the base build.
+
+---
+
 ## v1.3.3 (2026-04-29) — bugfix release
 
 ### Script fixes

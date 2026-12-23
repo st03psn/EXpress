@@ -15,6 +15,7 @@
             EnableAMSI          = @{ Category='TLS'; Label='Enable AMSI';                    Default=$true;  Description='Antimalware Scan Interface for Exchange transport and OWA.' }
             EnableTLS12         = @{ Category='TLS'; Label='Enforce TLS 1.2';                Default=$true;  Description='Enforce TLS 1.2; disables TLS 1.0/1.1 on SChannel and .NET StrongCrypto.' }
             EnableTLS13         = @{ Category='TLS'; Label='Enable TLS 1.3';                 Default=$true;  Description='Enable TLS 1.3 (Windows Server 2022+).'; Condition={ [System.Version]$script:FullOSVersion -ge [System.Version]$script:WS2022_PREFULL } }
+            SmtpTLS13           = @{ Category='TLS'; Label='SMTP TLS 1.3 (SE CU1+)';         Default=$false; Description='SE CU1+: outbound SMTP TLS 1.3 by routing Send Connectors through Front End Transport (org-wide, changes mail flow path); on Edge via registry. Inbound is on by default.'; Condition={ [System.Version]$script:FullOSVersion -ge [System.Version]$script:WS2022_PREFULL } }
             DoNotEnableEP       = @{ Category='TLS'; Label='Opt-out: Extended Protection';   Default=$false; Description='Skip Extended Protection configuration. Required for Hybrid + Modern Hybrid Topology where EP is incompatible.' }
 
             # ─── Security / Hardening ────────────────────────────────────────
@@ -58,6 +59,7 @@
             MaxMessageSize150MB = @{ Category='ExchangePolicy'; Label='Max message size 150MB';  Default=$true;  Description='Raise org-wide + Frontend receive connector max message size to 150 MB.' }
             MessageExpiration7d = @{ Category='ExchangePolicy'; Label='Expiration 7 days';       Default=$true;  Description='Extend transport message expiration to 7 days. Condition: not CopyServerConfig.'; Condition={ -not $script:State['CopyServerConfig'] } }
             HtmlNDR             = @{ Category='ExchangePolicy'; Label='HTML NDR formatting';     Default=$true;  Description='Set-TransportConfig -InternalDsnSendHtml / -ExternalDsnSendHtml.' }
+            BlockOldEAS         = @{ Category='ExchangePolicy'; Label='Block EAS below 16.1';    Default=$false; Description='SE CU1+: org-wide block of ActiveSync protocol versions older than 16.1. Older mobile clients lose access.' }
             ShadowRedundancy    = @{ Category='ExchangePolicy'; Label='Shadow Redundancy';       Default=$false; Description='Prefer remote DAG member for shadow copies. DAG-only.'; Condition={ [bool]$script:State['DAGName'] } }
             SafetyNet2d         = @{ Category='ExchangePolicy'; Label='Safety Net 2d hold';      Default=$true;  Description='Safety Net hold time set to 2 days.' }
 
@@ -71,6 +73,7 @@
             AccessNamespaceMail = @{ Category='PostConfig'; Label='Access Namespace mail config'; Default=$true; Description='Add Access Namespace as Authoritative Accepted Domain and set it as primary SMTP in the default Email Address Policy. Removes .local/nonroutable templates. Skipped for existing orgs.'; Condition={ [bool]$script:State['Namespace'] -and -not [bool]$script:State['ExistingOrg'] } }
             SkipHealthCheck     = @{ Category='PostConfig'; Label='Opt-out: HealthChecker';  Default=$false; Description='Skip CSS-Exchange HealthChecker run at end of Phase 6.' }
             RBACReport          = @{ Category='PostConfig'; Label='RBAC Report';             Default=$true;  Description='Generate RBAC (role assignments / role groups) HTML report.' }
+            RemoveObsoletePrereqs = @{ Category='PostConfig'; Label='Remove UCMA / VC++ 2012+2013'; Default=$false; Description='After an upgrade to SE CU1+: uninstall UCMA 4.0, its speech components and VC++ 2012/2013 x64. Check other applications on the server first.' }
             RunEOMT             = @{ Category='PostConfig'; Label='Run EOMT';                Default=$false; Description='Run CSS-Exchange Emergency Mitigation Tool (legacy CUs; no-op on current CUs).' }
 
             # ─── Install-Flow / Debug ────────────────────────────────────────
@@ -322,7 +325,6 @@
         if ($State['Autopilot'] -or -not [Environment]::UserInteractive) { return $null }
 
         $timeoutSec = 300
-        $keyPattern = '^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$'
 
         Write-Host ''
         Write-Host '  Exchange Server product key (optional)' -ForegroundColor Cyan
@@ -361,7 +363,7 @@
             return $null
         }
         $keyInput = $keyInput.Trim().ToUpperInvariant()
-        if ($keyInput -match $keyPattern) {
+        if (Test-ProductKeyFormat $keyInput) {
             Write-MyStep -Label 'License key' -Value 'provided (activates in Phase 6)' -Status OK
             return $keyInput
         }

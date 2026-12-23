@@ -4,7 +4,7 @@
     post-configuration, documentation, and day-2 standalone modes.
 
     Script file: EXpress.ps1
-    Version:     1.3.3
+    Version:     1.4.0
     Maintainer:  st03psn
 
     Original author: Michel de Rooij (michel@eightwone.com).
@@ -49,7 +49,7 @@
       0 Preflight checks + HTML preflight report
       1 Windows features, optional Windows Updates, export source-server config
       2 .NET 4.8/4.8.1, hotfixes, VC++ 2012/2013, URL Rewrite
-      3 UCMA, PrepareAD / PrepareSchema, optional AD-replication wait
+      3 UCMA (before SE CU1), PrepareAD / PrepareSchema, optional AD-replication wait
       4 Exchange setup (SetupAssist on failure), transport → Manual
       5 Security hardening, performance tuning, certificate import,
         Exchange SU, virtual-directory URLs
@@ -76,7 +76,7 @@
       Exchange 2016 CU23         — Windows Server 2016
       Exchange 2019 CU10–CU14    — Windows Server 2019 / 2022
       Exchange 2019 CU15+        — Windows Server 2025
-      Exchange SE RTM            — Windows Server 2022 / 2025
+      Exchange SE RTM / CU1      — Windows Server 2019 / 2022 / 2025
 
     Autopilot mode requires an account with elevated administrator
     privileges. When EXpress prepares AD, the account additionally needs
@@ -89,6 +89,10 @@
 
     ── EXpress (st03psn, 2026—) — newest first ──────────────────────────────────
 
+    1.4.0   Exchange SE CU1 (15.02.2956.004): VC++ v14 instead of VC++ 2012/2013, no UCMA,
+            product key on upgrade, current SUs installed as MSP without forced reboot; opt-in
+            SmtpTLS13, BlockOldEAS, RemoveObsoletePrereqs; Defender exclusions per Microsoft list. In-place
+            upgrade now runs setup when the media is newer than the installed build.
     1.3.3   Get-TransportAgent enum values corrected: 'TransportService'→'Hub', 'Frontend-
             Transport'→'FrontEnd' (Word doc transport-agent table); preflight null guard on
             serialNumber[0] for Exchange 2016 coexistence check (SE RTM path).
@@ -705,7 +709,8 @@
     Exchange Server product key (format: XXXXX-XXXXX-XXXXX-XXXXX-XXXXX).
     Activates Standard or Enterprise edition at the end of Phase 6, before
     the installation report is generated. Omit to run as Trial (180-day
-    evaluation). In Copilot mode the key can also be entered interactively
+    evaluation). When upgrading to Exchange SE CU1+, the key is passed to setup;
+    Exchange 2019 / SE RTM keys are not valid there. In Copilot mode the key can also be entered interactively
     with a 5-minute auto-skip prompt. Can also be set via ConfigFile:
     LicenseKey = 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX'.
 
@@ -1189,7 +1194,7 @@ process {
     # variable to build the Autopilot RunOnce command correctly.
     $EXpressEntryScript = $MyInvocation.MyCommand.Path
 
-    $ScriptVersion = '1.3.3'
+    $ScriptVersion = '1.4.0'
 
     $ERR_OK = 0
     $ERR_PROBLEMADPREPARE = 1001
@@ -1264,6 +1269,10 @@ process {
     $EX2019SETUPEXE_CU14 = '15.02.1544.004'
     $EX2019SETUPEXE_CU15 = '15.02.1748.008'
     $EXSESETUPEXE_RTM = '15.02.2562.017'
+    $EXSESETUPEXE_CU1 = '15.02.2956.004'
+
+    # Documented placeholder key: continues an upgrade to SE CU1+ in 180-day evaluation mode
+    $EXSE_EVALUATION_KEY = '0000-0000-0000-0000-0000'
 
     # Supported Operating Systems
     $WS2016_MAJOR = '10.0'
@@ -1351,6 +1360,7 @@ process {
             $EX2019SETUPEXE_CU14 = 'Exchange Server 2019 CU14'
             $EX2019SETUPEXE_CU15 = 'Exchange Server 2019 CU15'
             $EXSESETUPEXE_RTM    = 'Exchange Server SE RTM'
+            $EXSESETUPEXE_CU1    = 'Exchange Server SE CU1'
         }
         # Direct lookup first (exact CU build match)
         if ($Versions.ContainsKey($FileVersion)) {
@@ -2308,7 +2318,7 @@ process {
                 }
                 '.MSP' {
                     $ArgumentList += @( '/update')
-                    $ArgumentList += @( $FullName)
+                    $ArgumentList += @( ('"{0}"' -f $FullName))
                     $Cmd = 'MSIEXEC.EXE'
                 }
                 '.CAB' {
@@ -2352,7 +2362,9 @@ process {
                     $Cmd = $FullName
                 }
             }
-            Write-MyVerbose "Executing $Cmd $($ArgumentList -Join ' ')"
+            # Never log product keys (setup.exe /ProductKey:...)
+            $logArgs = ($ArgumentList -Join ' ') -replace '(?i)(/ProductKey:)\S+', '$1<redacted>'
+            Write-MyVerbose "Executing $Cmd $logArgs"
             $rval = ( Start-Process -FilePath $Cmd -ArgumentList $ArgumentList -NoNewWindow -PassThru -Wait).Exitcode
             Write-MyVerbose "Process exited with code $rval"
             if ($mspTempDir) { Remove-Item -Path $mspTempDir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -2724,14 +2736,120 @@ process {
         }
     }
 
+    function Test-SetupIsSECU1 {
+        # $true when the selected Exchange media is SE CU1 or later (new prerequisites, product key, SMTP TLS 1.3).
+        $setupVer = $null
+        if (-not [System.Version]::TryParse([string]$State['ExSetupVersion'], [ref]$setupVer)) { return $false }
+        return $setupVer -ge [System.Version]$EXSESETUPEXE_CU1
+    }
+
+    function Get-InstalledExSetupVersion {
+        # Version of the locally installed Exchange (bin\ExSetup.exe, includes SU level), or $null.
+        $installDir = (Get-ItemProperty -Path $EXCHANGEINSTALLKEY -Name MsiInstallPath -ErrorAction SilentlyContinue).MsiInstallPath
+        if (-not $installDir) { return $null }
+        $installedVer = $null
+        if ([System.Version]::TryParse([string](Get-DetectedFileVersion (Join-Path $installDir 'bin\ExSetup.exe')), [ref]$installedVer)) { return $installedVer }
+        return $null
+    }
+
+    function Test-ProductKeyFormat( [string]$Key) {
+        # Five groups; Microsoft documents both 5-character keys and the 4-character evaluation key.
+        return $Key -match '^([A-Z0-9]{5}(-[A-Z0-9]{5}){4}|[A-Z0-9]{4}(-[A-Z0-9]{4}){4})$'
+    }
+
+    function Get-UpgradeProductKey( [System.Version]$InstalledVersion) {
+        # Upgrading to SE CU1+ requires a new SE product key once. Returns the key for setup.exe,
+        # the evaluation key when none was supplied, or $null when setup needs no key.
+        if (-not (Test-SetupIsSECU1)) { return $null }
+        $key = Get-LicenseKey
+        if ($key) { return $key }
+        if ($InstalledVersion -and $InstalledVersion -ge [System.Version]$EXSESETUPEXE_CU1) { return $null }
+        return $EXSE_EVALUATION_KEY
+    }
+
+    function Test-MicrosoftSignature( [string]$Path) {
+        $sig = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction SilentlyContinue
+        return [bool]($sig -and $sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match '(^|,\s*)CN=Microsoft Corporation(,|$)')
+    }
+
+    function Get-ObsoletePrerequisites {
+        # UCMA 4.0 (incl. its speech components) and VC++ 2012/2013 x64 — not used by Exchange SE CU1+.
+        foreach ($root in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
+            foreach ($pkg in @(Get-ItemProperty -Path "$root\*" -ErrorAction SilentlyContinue)) {
+                if ($pkg.Publisher -ne 'Microsoft Corporation') { continue }
+                $id = [string]$pkg.PSChildName
+                if ($id -eq 'UCMA4') {
+                    $exe = Join-Path $env:ProgramFiles 'Microsoft UCMA 4.0\Runtime\Uninstaller\Setup.exe'
+                    [pscustomobject]@{ Order = 1; Name = $pkg.DisplayName; Exe = $exe; Arguments = @('/uninstall', '/quiet', '/norestart') }
+                }
+                elseif ($id -notmatch '^\{[0-9A-Fa-f-]{36}\}$') { continue }
+                elseif ($pkg.DisplayName -match '^Microsoft Server Speech (Recognition Language\s*[-–]\s*TELE \(en-US\)|Text To Speech Voice \(en-US, Helen\)|Platform VXML Runtime \(x64\)|Platform Runtime \(x64\))$') {
+                    # Platform Runtime last: the other speech packages depend on it
+                    $order = if ($pkg.DisplayName -like '*Platform Runtime*') { 3 } else { 2 }
+                    [pscustomobject]@{ Order = $order; Name = $pkg.DisplayName; Exe = "$env:SystemRoot\System32\msiexec.exe"; Arguments = @('/x', $id, '/quiet', '/norestart') }
+                }
+                elseif ($pkg.DisplayName -match '^Microsoft Visual C\+\+ (2012|2013) Redistributable \(x64\)') {
+                    [pscustomobject]@{ Order = 4; Name = $pkg.DisplayName; Exe = "$env:ProgramData\Package Cache\$id\vcredist_x64.exe"; Arguments = @('/uninstall', '/quiet', '/norestart') }
+                }
+            }
+        }
+    }
+
+    function Remove-ObsoletePrerequisites {
+        # Opt-in. Gated on the INSTALLED build: older Exchange versions still need these packages.
+        $installedVer = Get-InstalledExSetupVersion
+        if (-not $installedVer -or $installedVer -lt [System.Version]$EXSESETUPEXE_CU1) {
+            Write-MyVerbose 'Obsolete prerequisite cleanup requires an installed Exchange SE CU1+ — skipped'
+            return
+        }
+        $done = @{}
+        # Re-read after each removal: the UCMA uninstaller may remove its speech components itself
+        while ($pkg = Get-ObsoletePrerequisites | Where-Object { -not $done[$_.Name] } | Sort-Object Order | Select-Object -First 1) {
+            $done[$pkg.Name] = $true
+            if (-not (Test-Path -LiteralPath $pkg.Exe) -or -not (Test-MicrosoftSignature $pkg.Exe)) {
+                Write-MyWarning ('{0}: uninstaller missing or not Microsoft-signed — remove manually' -f $pkg.Name)
+                continue
+            }
+            $rc = Invoke-Process (Split-Path $pkg.Exe -Parent) (Split-Path $pkg.Exe -Leaf) $pkg.Arguments
+            if ($rc -in 0, 3010) { Write-MyStep -Label 'Obsolete prerequisite' -Value ('removed: {0}' -f $pkg.Name) -Status OK }
+            else { Write-MyWarning ('{0}: removal failed (exit code {1})' -f $pkg.Name, $rc) }
+        }
+        if ($done.Count -eq 0) { Write-MyVerbose 'No obsolete prerequisites found' }
+    }
+
+    function Protect-LicenseKey( [string]$Key) {
+        # DPAPI (user+machine bound), like the other secrets in the state file
+        if (-not $Key) { return $null }
+        return ConvertTo-SecureString -String $Key.Trim() -AsPlainText -Force | ConvertFrom-SecureString
+    }
+
+    function Get-LicenseKey {
+        $stored = [string]$State['LicenseKey']
+        if (-not $stored) { return $null }
+        # State files written before v1.4.0 contain the key in plain text
+        if ($stored -notmatch '^[0-9a-fA-F]{64,}$') { return $stored.Trim().ToUpperInvariant() }
+        try { return ([System.Net.NetworkCredential]::new('', (ConvertTo-SecureString $stored -ErrorAction Stop)).Password).ToUpperInvariant() }
+        catch {
+            Write-MyWarning 'LicenseKey in the state file cannot be decrypted (different user or computer). Specify -LicenseKey again.'
+            return $null
+        }
+    }
+
     function Install-EXpress_ {
         $ver = $State['MajorSetupVersion']
         Write-MyStep -Label 'Exchange Server' -Value ('installing ({0})' -f $ver) -Status Run
         $PresenceKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{CD981244-E9B8-405A-9026-6AEB9DCEF1F1}'
 
+        $installedVer = $null
         if (Get-ItemProperty -Path $PresenceKey -Name InstallDate -ErrorAction SilentlyContinue) {
-            Write-MyStep -Label 'Exchange Server' -Value 'already installed (setup skipped)' -Status OK
-            return
+            # Skip only when the installed build is at/above the media build; older builds are upgraded in place.
+            $installedVer = Get-InstalledExSetupVersion
+            if ($State['Recover'] -or -not $installedVer -or $installedVer -ge [System.Version]$State['ExSetupVersion']) {
+                Write-MyStep -Label 'Exchange Server' -Value 'already installed (setup skipped)' -Status OK
+                return
+            }
+            Write-MyStep -Label 'Exchange Server' -Value ('upgrading {0} -> {1}' -f $installedVer, $State['ExSetupVersion']) -Status Info
+            $State['Upgrade'] = $true
         }
 
         if ( $State['Recover']) {
@@ -2745,6 +2863,8 @@ process {
             if ( $State['Upgrade']) {
                 Write-MyStep -Label 'Setup mode' -Value 'upgrade' -Status Info
                 $Params = '/mode:Upgrade', $State['IAcceptSwitch']
+                $upgradeKey = Get-UpgradeProductKey $installedVer
+                if ($upgradeKey) { $Params += "/ProductKey:$upgradeKey" }
             }
             else {
                 $roles = @()
@@ -2787,6 +2907,13 @@ process {
             Write-MyError 'Exchange Setup exited with non-zero value or Install info missing from registry: Please consult the Exchange setup log, i.e. C:\ExchangeSetupLogs\ExchangeSetup.log'
             Invoke-SetupAssist
             exit $ERR_PROBLEMEXCHANGESETUP
+        }
+        if ($installedVer) {
+            $upgradedVer = Get-InstalledExSetupVersion
+            if (-not $upgradedVer -or $upgradedVer -lt [System.Version]$State['ExSetupVersion']) {
+                Write-MyError ('Exchange upgrade could not be verified: installed build is {0}, expected {1}. Please consult C:\ExchangeSetupLogs\ExchangeSetup.log' -f $upgradedVer, $State['ExSetupVersion'])
+                exit $ERR_PROBLEMEXCHANGESETUP
+            }
         }
     }
 
@@ -3385,6 +3512,21 @@ process {
                     if ( Test-Path $EXCHANGEINSTALLKEY) {
                         Write-MyStep -Label 'Existing install' -Value 'detected — switching to Upgrade mode' -Status Info
                         $State['Upgrade'] = $true
+                        $installedVer = Get-InstalledExSetupVersion
+                        if ($installedVer -and $installedVer.Minor -ne ([System.Version]$SetupVersion).Minor) {
+                            Write-MyError ('In-place upgrade from build {0} to {1} is not supported. Install Exchange on a new server and migrate.' -f $installedVer, $SetupVersion)
+                            exit $ERR_UNSUPPORTEDEX
+                        }
+                        if (-not $State['NoSetup'] -and $installedVer -and $installedVer -lt [System.Version]$SetupVersion) {
+                            $upgradeKey = Get-UpgradeProductKey $installedVer
+                            if ($upgradeKey -eq $EXSE_EVALUATION_KEY) {
+                                Write-MyWarning 'No LicenseKey specified: the upgrade to Exchange SE CU1+ continues in 180-day evaluation mode. Exchange 2019 / SE RTM keys are not valid for CU1+. Hybrid management servers: run the Hybrid Configuration Wizard afterwards to license the server.'
+                            }
+                            elseif ($upgradeKey -and -not (Test-ProductKeyFormat $upgradeKey)) {
+                                Write-MyError 'LicenseKey has an invalid format (expected five groups separated by hyphens). Aborting before the upgrade.'
+                                exit $ERR_PROBLEMEXCHANGESETUP
+                            }
+                        }
                     }
                     else {
                         Write-MyError 'Existing Exchange server object found in Active Directory, but installation missing - please use Recover switch to recover a server'
@@ -4781,7 +4923,7 @@ Write-Log 'Exchange log cleanup finished'
         # Converts Trial (evaluation) to Standard or Enterprise edition.
         # Safe to re-run: Set-ExchangeServer -ProductKey is idempotent.
         # Key is never written to the command registry or logs (redacted).
-        $key = $State['LicenseKey']
+        $key = Get-LicenseKey
         if (-not $key) {
             Write-MyStep -Label 'Exchange license' -Value 'Trial (no key provided)' -Status Info
             return
@@ -8333,7 +8475,7 @@ $body
         # ── 7. Exchange-Installation (lokal, nur wenn kein Ad-hoc) ────────────────
         if (-not $isAdHoc) {
             $null = $parts.Add((New-WdHeading (L '7. Exchange-Installation (lokal)' '7. Exchange Installation (local)') 1))
-            $null = $parts.Add((New-WdParagraph (L 'Die Exchange Server-Installation wurde mit EXpress vollautomatisch (Autopilot) bzw. interaktiv (Copilot) durchgeführt. EXpress übernimmt alle Installationsphasen 0–6 inklusive Windows-Features, .NET, VC++, URL Rewrite, UCMA, Active-Directory-Vorbereitung (PrepareSchema/PrepareAD), Exchange-Setup, Sicherheitshärtung und Post-Konfiguration. Die folgende Tabelle dokumentiert die installierte Exchange-Instanz auf diesem Server.' 'The Exchange Server installation was performed fully automated (Autopilot) or interactively (Copilot) using EXpress. EXpress handles all installation phases 0–6 including Windows features, .NET, VC++, URL Rewrite, UCMA, Active Directory preparation (PrepareSchema/PrepareAD), Exchange setup, security hardening and post-configuration. The table below documents the installed Exchange instance on this server.')))
+            $null = $parts.Add((New-WdParagraph (L 'Die Exchange Server-Installation wurde mit EXpress vollautomatisch (Autopilot) bzw. interaktiv (Copilot) durchgeführt. EXpress übernimmt alle Installationsphasen 0–6 inklusive Windows-Features, .NET, VC++, URL Rewrite, UCMA (nur vor SE CU1), Active-Directory-Vorbereitung (PrepareSchema/PrepareAD), Exchange-Setup, Sicherheitshärtung und Post-Konfiguration. Die folgende Tabelle dokumentiert die installierte Exchange-Instanz auf diesem Server.' 'The Exchange Server installation was performed fully automated (Autopilot) or interactively (Copilot) using EXpress. EXpress handles all installation phases 0–6 including Windows features, .NET, VC++, URL Rewrite, UCMA, Active Directory preparation (PrepareSchema/PrepareAD), Exchange setup, security hardening and post-configuration. The table below documents the installed Exchange instance on this server.')))
             $exInstRows2 = [System.Collections.Generic.List[object[]]]::new()
             try {
                 $exSrvLocal = Get-ExchangeServer $env:COMPUTERNAME -ErrorAction Stop
@@ -8489,7 +8631,8 @@ $body
         $owaBasic = try { (Get-OwaVirtualDirectory -Server $env:COMPUTERNAME -ErrorAction Stop | Select-Object -First 1).BasicAuthentication.ToString() } catch { '(unknown)' }
         $exHardRows.Add(@('OWA Basic Authentication', (SafeVal $owaBasic), (L 'Basic-Auth auf OWA ist gegen Credential-Stuffing anfällig' 'Basic auth on OWA is vulnerable to credential stuffing')))
         # ECC certificate support (cipher modernization)
-        $exHardRows.Add(@('ECC Certificate Support', (Format-RegBool (Get-SecReg 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics' 'EnableEccCertificateSupport')), (L 'Moderne ECC-Zertifikate in Exchange zugelassen' 'Modern ECC certificates permitted in Exchange')))
+        $eccVal = if (Test-SetupIsSECU1) { L 'Standardmäßig aktiv (SE CU1+)' 'Enabled by default (SE CU1+)' } else { Format-RegBool (Get-SecReg 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics' 'EnableEccCertificateSupport') }
+        $exHardRows.Add(@('ECC Certificate Support', $eccVal, (L 'Moderne ECC-Zertifikate in Exchange zugelassen' 'Modern ECC certificates permitted in Exchange')))
         # Setup-Override files (SettingOverride framework) — CVE-bezogene Kill-Switches
         if (Get-Command Get-ExchangeSettingOverride -ErrorAction SilentlyContinue) {
             try {
@@ -9579,43 +9722,52 @@ $body
     # FileName must be the .exe installer name; URL must be a direct download link.
     # Update this table whenever Microsoft releases a new Exchange Security Update.
     $ExchangeSUMap = @{
-        # Exchange SE RTM (15.02.2562.017) -> Feb 2026 SU (KB5074992)
-        # No URL: the WU-catalog CAB is not installable via DISM/expand.exe.
-        # Place ExchangeSubscriptionEdition-KB5074992-x64-en.exe (from Microsoft Download Center)
-        # in <InstallPath>\sources\ before running, or apply via Windows Update / WSUS.
+        # Exchange SE CU1 (15.02.2956.004) -> Dec 2026 SU (KB5133456)
+        '15.02.2956.004' = @{
+            KB            = 'KB5133456'
+            FileName      = 'ExchangeSubscriptionEdition-KB5133456-x64-en.exe'
+            URL           = 'https://download.microsoft.com/download/a492c8c1-6950-40a7-a2cc-304d046611c8/ExchangeSubscriptionEdition-KB5133456-x64-en.exe'
+            TargetVersion = '15.02.2956.006'
+        }
+        # Exchange SE RTM (15.02.2562.017) -> Dec 2026 SU (KB5133455)
         '15.02.2562.017' = @{
-            KB            = 'KB5074992'
-            FileName      = 'ExchangeSubscriptionEdition-KB5074992-x64-en.exe'
-            URL           = $null
-            TargetVersion = '15.02.2562.037'
+            KB            = 'KB5133455'
+            FileName      = 'ExchangeSubscriptionEdition-KB5133455-x64-en.exe'
+            URL           = 'https://download.microsoft.com/download/14a7556c-526f-432a-aba1-6defc3f0b63f/ExchangeSubscriptionEdition-KB5133455-x64-en.exe'
+            TargetVersion = '15.02.2562.058'
         }
-        # Exchange 2019 CU15 (15.02.1748.008) -> Jan 2025 SU (KB5049233 SU3 V2)
+        # Exchange 2019/2016: Oct 2025 is the last public SU. Later SUs require ESU enrollment and are
+        # used only when the installer has been placed in <InstallPath>\sources\ (ESU entry).
+        # Exchange 2019 CU15
         '15.02.1748.008' = @{
-            KB            = 'KB5049233'
-            FileName      = 'Exchange2019-KB5049233-x64-en.exe'
-            URL           = 'https://download.microsoft.com/download/8/0/b/80b356e4-f7b1-4e11-9586-d3132a7a2fc3/Exchange2019-KB5049233-x64-en.exe'
-            TargetVersion = '15.02.1748.016'
+            KB            = 'KB5066367'
+            FileName      = 'Exchange2019-KB5066367-x64-en.exe'
+            URL           = 'https://download.microsoft.com/download/5f790845-8c1d-4f04-af5b-3c1c481c0d78/Exchange2019-KB5066367-x64-en.exe'
+            TargetVersion = '15.02.1748.039'
+            ESU           = @{ KB = 'KB5128896'; FileName = 'Exchange2019-KB5128896-x64-en.exe'; URL = $null; TargetVersion = '15.02.1748.055' }
         }
-        # Exchange 2019 CU14 (15.02.1544.004) -> Jan 2025 SU (KB5049233 SU3 V2)
+        # Exchange 2019 CU14
         '15.02.1544.004' = @{
-            KB            = 'KB5049233'
-            FileName      = 'Exchange2019-KB5049233-x64-en.exe'
-            URL           = 'https://download.microsoft.com/download/8/0/b/80b356e4-f7b1-4e11-9586-d3132a7a2fc3/Exchange2019-KB5049233-x64-en.exe'
-            TargetVersion = '15.02.1544.014'
+            KB            = 'KB5066368'
+            FileName      = 'Exchange2019-KB5066368-x64-en.exe'
+            URL           = 'https://download.microsoft.com/download/28fc2bab-6b35-4f7a-93e0-ce8dce4055ab/Exchange2019-KB5066368-x64-en.exe'
+            TargetVersion = '15.02.1544.036'
+            ESU           = @{ KB = 'KB5128897'; FileName = 'Exchange2019-KB5128897-x64-en.exe'; URL = $null; TargetVersion = '15.02.1544.050' }
         }
-        # Exchange 2019 CU13 (15.02.1258.012) -> Jan 2025 SU (KB5049233 SU7 V2)
+        # Exchange 2019 CU13 -> Nov 2024 SU v2 (last SU for CU13)
         '15.02.1258.012' = @{
             KB            = 'KB5049233'
             FileName      = 'Exchange2019-KB5049233-x64-en.exe'
             URL           = 'https://download.microsoft.com/download/4/e/5/4e5cbbcc-5894-457d-88c4-c0b2ff7f208f/Exchange2019-KB5049233-x64-en.exe'
-            TargetVersion = '15.02.1258.032'
+            TargetVersion = '15.02.1258.039'
         }
-        # Exchange 2016 CU23 (15.01.2507.006) -> Jan 2025 SU (KB5049233 SU14 V2)
+        # Exchange 2016 CU23
         '15.01.2507.006' = @{
-            KB            = 'KB5049233'
-            FileName      = 'Exchange2016-KB5049233-x64-en.exe'
-            URL           = 'https://download.microsoft.com/download/0/9/9/0998c26c-8eb6-403a-b97a-ae44c4db5e20/Exchange2016-KB5049233-x64-en.exe'
-            TargetVersion = '15.01.2507.043'
+            KB            = 'KB5066369'
+            FileName      = 'Exchange2016-KB5066369-x64-en.exe'
+            URL           = 'https://download.microsoft.com/download/ee1ff5da-4303-49c5-be20-f1cb3694e9e8/Exchange2016-KB5066369-x64-en.exe'
+            TargetVersion = '15.01.2507.061'
+            ESU           = @{ KB = 'KB5128898'; FileName = 'Exchange2016-KB5128898-x64-en.exe'; URL = $null; TargetVersion = '15.01.2507.077' }
         }
     }
 
@@ -9623,10 +9775,13 @@ $body
         # Returns SU info hashtable for the currently installed Exchange setup version, or $null if up to date / not applicable.
         $currentBuild = $State['SetupVersion']
         if (-not $currentBuild) { return $null }
-        if ($ExchangeSUMap.ContainsKey($currentBuild)) {
-            return $ExchangeSUMap[$currentBuild]
-        }
-        return $null
+        # Match on the CU (first three parts): CU15 media is documented as both 1748.8 and 1748.10
+        $cuBuild = ([System.Version]$currentBuild).ToString(3)
+        $key     = $ExchangeSUMap.Keys | Where-Object { ([System.Version]$_).ToString(3) -eq $cuBuild } | Select-Object -First 1
+        if (-not $key) { return $null }
+        $su = $ExchangeSUMap[$key]
+        if ($su.ESU -and (Test-Path (Join-Path $State['SourcesPath'] $su.ESU.FileName))) { return $su.ESU }
+        return $su
     }
 
     function Get-InstalledExchangeBuild {
@@ -9647,13 +9802,15 @@ $body
 
         # Map setup.exe version to HC CU key
         $cuLookup = @{
+            $EXSESETUPEXE_CU1    = 'CU1'
             $EXSESETUPEXE_RTM    = 'RTM'
             $EX2019SETUPEXE_CU15 = 'CU15'
             $EX2019SETUPEXE_CU14 = 'CU14'
             $EX2019SETUPEXE_CU13 = 'CU13'
             $EX2016SETUPEXE_CU23 = 'CU23'
         }
-        $cu = $cuLookup[$State['ExSetupVersion']]
+        $cuBuild = ([System.Version]$State['ExSetupVersion']).ToString(3)
+        $cu = $cuLookup[($cuLookup.Keys | Where-Object { ([System.Version]$_).ToString(3) -eq $cuBuild } | Select-Object -First 1)]
         if (-not $cu) { return $null }
 
         try { $hcContent = Get-Content $hcPath -Raw -ErrorAction Stop }
@@ -9661,12 +9818,17 @@ $body
 
         # Find the CU block in GetExchangeBuildDictionary:
         #   "RTM"|"CUxx" = (NewCUAndSUObject "base.build" @{ "FebxxSU" = "x.x.x.x" ... })
-        $cuPattern = '"' + [regex]::Escape($cu) + '"\s*=\s*\(NewCUAndSUObject\s+"[\d.]+"\s+@\{([^}]+)\}\)'
-        $cuMatch   = [regex]::Match($hcContent, $cuPattern, [System.Text.RegularExpressions.RegexOptions]::Singleline)
-        if (-not $cuMatch.Success) { return $null }
+        # CU names repeat across Exchange versions ("CU1" exists for 2013/2016/2019/SE), so the
+        # base build must match the setup build as well.
+        $cuPattern = '"' + [regex]::Escape($cu) + '"\s*=\s*\(NewCUAndSUObject\s+"([\d.]+)"\s+@\{([^}]+)\}\)'
+        $setupVer  = [System.Version]$State['ExSetupVersion']
+        $cuMatch   = [regex]::Matches($hcContent, $cuPattern, [System.Text.RegularExpressions.RegexOptions]::Singleline) |
+                     Where-Object { $b = [System.Version]$_.Groups[1].Value; $b.Major -eq $setupVer.Major -and $b.Minor -eq $setupVer.Minor -and $b.Build -eq $setupVer.Build } |
+                     Select-Object -First 1
+        if (-not $cuMatch) { return $null }
 
         # Extract all SU version strings and pick the highest
-        $builds = [regex]::Matches($cuMatch.Groups[1].Value, '"[\w]+"\s*=\s*"(\d+\.\d+\.\d+\.\d+)"') |
+        $builds = [regex]::Matches($cuMatch.Groups[2].Value, '"[\w]+"\s*=\s*"(\d+\.\d+\.\d+\.\d+)"') |
                   ForEach-Object { [System.Version]$_.Groups[1].Value } |
                   Sort-Object -Descending
         if (-not $builds -or $builds.Count -eq 0) { return $null }
@@ -9674,6 +9836,51 @@ $body
         # Normalise from HC format (15.2.1748.43) to script format (15.02.1748.043)
         $b = $builds[0]
         return '{0}.{1:D2}.{2}.{3:D3}' -f $b.Major, $b.Minor, $b.Build, $b.Revision
+    }
+
+    function Expand-ExchangeSUPatch( [string]$PackagePath, [string]$PatchPath) {
+        # SU .exe packages are .NET wrappers with the actual .msp embedded as a resource.
+        # Returns $true when the patch was extracted and is Microsoft-signed.
+        try {
+            $asm = [System.Reflection.Assembly]::ReflectionOnlyLoadFrom($PackagePath)
+            $res = $asm.GetManifestResourceStream('Microsoft.Exchange.SecurityPatch.ExeGenerator.Resources.ExchangeServer.msp')
+            if (-not $res) { Write-MyVerbose 'SU package contains no embedded MSP'; return $false }
+            try {
+                $out = [System.IO.File]::Create($PatchPath)
+                try { $res.CopyTo($out) } finally { $out.Dispose() }
+            }
+            finally { $res.Dispose() }
+            return (Test-MicrosoftSignature $PatchPath)
+        }
+        catch {
+            Write-MyVerbose ('SU MSP extraction failed: {0}' -f $_.Exception.Message)
+            return $false
+        }
+    }
+
+    function Invoke-ExchangeSUPackage( [string]$FileName) {
+        # Installs the embedded MSP with /norestart so the installer cannot reboot mid-phase.
+        # Falls back to the original package when it has no usable MSP. Returns the exit code.
+        $package = Join-Path $State['SourcesPath'] $FileName
+        if ([IO.Path]::GetExtension($FileName) -eq '.exe') {
+            if (-not (Test-MicrosoftSignature $package)) {
+                Write-MyError ('{0} is not validly signed by Microsoft — not installing. Delete the file and download it again.' -f $FileName)
+                return -1
+            }
+            $mspName = '{0}.msp' -f [IO.Path]::GetFileNameWithoutExtension($FileName)
+            $mspPath = Join-Path $State['SourcesPath'] $mspName
+            try {
+                if (Expand-ExchangeSUPatch $package $mspPath) {
+                    $log = Join-Path $State['InstallPath'] ('{0}_{1}.log' -f [IO.Path]::GetFileNameWithoutExtension($FileName), (Get-Date -Format 'yyyyMMddHHmmss'))
+                    Write-MyVerbose ('Installing extracted MSP, log: {0}' -f $log)
+                    return Invoke-Process $State['SourcesPath'] $mspName @('/passive', '/norestart', '/l*vx', ('"{0}"' -f $log))
+                }
+            }
+            finally { Remove-Item -LiteralPath $mspPath -Force -ErrorAction SilentlyContinue }
+            Write-MyVerbose 'Falling back to the original SU installer'
+        }
+        # The .exe wrapper only accepts /passive or /silent — /norestart is not supported.
+        return Invoke-Process $State['SourcesPath'] $FileName '/passive'
     }
 
     function Install-ExchangeSecurityUpdate {
@@ -9771,9 +9978,8 @@ $body
                         $State['LastSuccessfulPhase'] = $State['InstallPhase']
                         Save-State $State
                     }
-                    # Exchange SU installers only accept /passive or /silent — /norestart is not supported.
                     # Exit code 3010 = success + reboot required; handled below.
-                    $rc = Invoke-Process -FilePath $State['SourcesPath'] -FileName $su.FileName -ArgumentList '/passive'
+                    $rc = Invoke-ExchangeSUPackage $su.FileName
                     if ($rc -eq 0 -or $rc -eq 3010) {
                         Write-MyStep -Label 'Exchange SU' -Value ('{0} installed successfully' -f $su.KB) -Status OK
                         # Persist a per-KB installed flag immediately so phase-5 re-entry after
@@ -9878,6 +10084,7 @@ $body
             exit $ERR_UNEXPTECTEDPHASE
         }
 
+        if (Test-SetupIsSECU1) { Install-VCRuntime14 }
         Write-MyStep -Label 'Exchange Mgmt Tools setup' -Value '/roles:ManagementTools' -Status Run
         $rc = Invoke-Process -FilePath $State['SourcePath'] -FileName 'setup.exe' -ArgumentList '/mode:install /roles:ManagementTools /IAcceptExchangeServerLicenseTerms_DiagnosticDataOFF'
         if ($rc -ne 0) {
@@ -9954,6 +10161,8 @@ $body
         # Management Tools only needs the baseline runtimes, not the full Exchange server stack.
         # Reuse existing VC++ helper functions where applicable (Install-MyPackage with the same IDs).
         Write-MyVerbose 'VC++ and URL Rewrite prerequisites are pulled in by setup.exe /roles:ManagementTools on demand'
+        # SE CU1+: Visual C++ v14 is a documented prerequisite for the Management Tools role
+        if (Test-SetupIsSECU1) { Install-VCRuntime14 }
     }
 
     function Install-ManagementToolsOnly {
@@ -10561,7 +10770,10 @@ $body
         $RegKey = 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics'
         $RegName = 'EnableEccCertificateSupport'
 
-        if ( -not( Get-ItemProperty -Path $RegKey -Name $RegName -ErrorAction SilentlyContinue)) {
+        if (Test-SetupIsSECU1) {
+            Write-MyVerbose 'ECC certificates are enabled by default in Exchange SE CU1+ — registry value not required'
+        }
+        elseif ( -not( Get-ItemProperty -Path $RegKey -Name $RegName -ErrorAction SilentlyContinue)) {
             Write-MyVerbose ('Setting {0}\{1} to 1' -f $RegKey, $RegName)
             New-ItemProperty -Path $RegKey -Name $RegName -Value 1 -Type String -Force -ErrorAction SilentlyContinue | Out-Null
         }
@@ -10611,6 +10823,82 @@ $body
             New-SettingOverride -Name "EnableAMSIBodyScan" -Component Cafe -Section AmsiRequestBodyScanning -Parameters $ConfigParam -Reason "Enabling AMSI body Scan" | Out-Null
             Get-ExchangeDiagnosticInfo -Process Microsoft.Exchange.Directory.TopologyService -Component VariantConfiguration -Argument Refresh | Out-Null
             $script:p5NeedsIisRestart = $true
+        }
+    }
+
+    function Enable-EASVersionBlock {
+        # https://learn.microsoft.com/en-us/exchange/clients/exchange-activesync/activesync-mailbox-access#block-eas-access-based-on-client-version
+        # Organization-wide: blocks every ActiveSync protocol version older than 16.1 (SE CU1+ only).
+        if ($State['InstallEdge']) { return }
+        if (-not (Test-SetupIsSECU1)) { Write-MyVerbose 'EAS version block requires Exchange SE CU1+ — skipped'; return }
+        $section = 'BlockOldProtocolVersionsForEnterprise'
+        try {
+            $existing = Get-SettingOverride -ErrorAction Stop | Where-Object { $_.SectionName -eq $section }
+            if ($existing) {
+                Write-MyStep -Label 'EAS version block' -Value 'override already present (unchanged)' -Status OK
+                return
+            }
+            New-SettingOverride -Name 'BlockOldEASProtocolVersions' -Component ActiveSync -Section $section -Parameters @('Enabled=true', 'BlockedbyProtocolVersionsForEnterprise=20,21,25,120,121,140,141,160') -Reason 'Block EAS protocol versions older than 16.1' -ErrorAction Stop | Out-Null
+            Register-ExecutedCommand -Category 'Hardening' -Command 'New-SettingOverride -Name BlockOldEASProtocolVersions -Component ActiveSync -Section BlockOldProtocolVersionsForEnterprise -Parameters @("Enabled=true","BlockedbyProtocolVersionsForEnterprise=20,21,25,120,121,140,141,160") -Reason "Block EAS protocol versions older than 16.1"'
+            Get-ExchangeDiagnosticInfo -Process Microsoft.Exchange.Directory.TopologyService -Component VariantConfiguration -Argument Refresh | Out-Null
+            $script:p5NeedsIisRestart = $true
+            Write-MyStep -Label 'EAS version block' -Value 'EAS older than 16.1 blocked (org-wide)' -Status OK
+        }
+        catch {
+            Write-MyWarning ('Could not configure EAS version block: {0}' -f $_.Exception.Message)
+        }
+    }
+
+    function ConvertTo-ExchangeBuild( $AdminDisplayVersion) {
+        # 'Version 15.2 (Build 2956.4)' -> [version]15.2.2956.4. Parses the string form because
+        # ServerVersion objects arrive deserialized over implicit remoting.
+        if ([string]$AdminDisplayVersion -match '(\d+)\.(\d+)\s*\(Build\s+(\d+)\.(\d+)\)') {
+            return [System.Version]('{0}.{1}.{2}.{3}' -f $Matches[1], $Matches[2], $Matches[3], $Matches[4])
+        }
+        return $null
+    }
+
+    function Enable-SmtpTLS13 {
+        # https://learn.microsoft.com/en-us/exchange/plan-and-deploy/post-installation-tasks/security-best-practices/exchange-tls-configuration
+        # SE CU1+: inbound SMTP TLS 1.3 on Mailbox servers is on by default. Outbound requires routing the
+        # Send Connector through the Front End Transport service; Edge requires a registry value.
+        if (-not (Test-SetupIsSECU1) -or -not $State['EnableTLS13'] -or [System.Version]$FullOSVersion -lt [System.Version]$WS2022_PREFULL) {
+            Write-MyVerbose 'SMTP TLS 1.3 requires Exchange SE CU1+, Windows Server 2022+ and EnableTLS13 — skipped'
+            return
+        }
+        try {
+            if ($State['InstallEdge']) {
+                $regKey  = 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics'
+                $regName = 'Tls13AdditionalProcesses'
+                $current = (Get-ItemProperty -Path $regKey -Name $regName -ErrorAction SilentlyContinue).$regName
+                if ($current -and $current -ne 'EdgeTransport') {
+                    Write-MyWarning ('{0} already set to "{1}" — left unchanged, add EdgeTransport manually' -f $regName, $current)
+                    return
+                }
+                Set-RegistryValue -Path $regKey -Name $regName -Value 'EdgeTransport' -PropertyType String
+                Register-ExecutedCommand -Category 'Hardening' -Command ("New-ItemProperty '$regKey' -Name $regName -Value EdgeTransport -Type String")
+                Write-MyStep -Label 'SMTP TLS 1.3 (Edge)' -Value 'enabled' -Status OK
+                return
+            }
+            foreach ($sc in @(Get-SendConnector -ErrorAction Stop)) {
+                $sources = @($sc.SourceTransportServers | ForEach-Object { if ($_.Name) { $_.Name } else { [string]$_ } })
+                if ($sources -notcontains $env:COMPUTERNAME -or $sc.FrontendProxyEnabled) { continue }
+                # Older source servers would only gain the proxy hop, not TLS 1.3 — leave shared connectors alone.
+                $older = @($sources | Where-Object {
+                    $build = ConvertTo-ExchangeBuild (Get-ExchangeServer -Identity $_ -ErrorAction Stop).AdminDisplayVersion
+                    -not $build -or $build -lt [System.Version]$EXSESETUPEXE_CU1
+                })
+                if ($older.Count -gt 0) {
+                    Write-MyWarning ('Send connector "{0}": SMTP TLS 1.3 skipped — source server(s) older than SE CU1: {1}' -f $sc.Name, ($older -join ', '))
+                    continue
+                }
+                Set-SendConnector -Identity $sc.Identity -FrontendProxyEnabled $true -ErrorAction Stop
+                Register-ExecutedCommand -Category 'SendConnector' -Command ("Set-SendConnector -Identity '$($sc.Identity)' -FrontendProxyEnabled `$true")
+                Write-MyStep -Label 'SMTP TLS 1.3 (outbound)' -Value ('enabled: {0}' -f $sc.Name) -Status OK
+            }
+        }
+        catch {
+            Write-MyWarning ('Could not configure SMTP TLS 1.3: {0}' -f $_.Exception.Message)
         }
     }
 
@@ -10865,91 +11153,95 @@ $body
 
     }
 
-    function Enable-WindowsDefenderExclusions {
-
-        if ( Get-Command -Name Add-MpPreference -ErrorAction SilentlyContinue) {
-            $SystemRoot = $Env:SystemRoot
-            $SystemDrive = $Env:SystemDrive
-
-            Write-MyStep -Label 'Defender exclusions' -Value 'folders configured' -Status OK
-            if ( $State['TargetPath']) {
-                $InstallFolder = $State['TargetPath']
-            }
-            else {
-                # TargetPath not specified, using default location
-                $InstallFolder = 'C:\Program Files\Microsoft\Exchange Server\V15'
-            }
-
-            $Locations = @(
-                "$SystemRoot|Cluster",
-                "$InstallFolder|ClientAccess\OAB,FIP-FS,GroupMetrics,Logging,Mailbox",
-                "$InstallFolder\TransportRoles\Data|IpFilter,Queue,SenderReputation,Temp",
-                "$InstallFolder\TransportRoles|Logs,Pickup,Replay",
-                "$InstallFolder\UnifiedMessaging|Grammars,Prompts,Temp,VoiceMail",
-                "$InstallFolder|Working\OleConverter",
-                "$SystemDrive\InetPub\Temp|IIS Temporary Compressed Files",
-                "$SystemDrive|Temp\OICE_*"
-            )
-
-            foreach ( $Location in $Locations) {
-                $Parts = $Location -split '\|'
-                $Items = $Parts[1] -split ','
-                foreach ( $Item in $Items) {
-                    $ExcludeLocation = Join-Path -Path $Parts[0] -ChildPath $Item
-                    Write-MyVerbose "WindowsDefender: Excluding location $ExcludeLocation"
-                    try {
-                        Add-MpPreference -ExclusionPath $ExcludeLocation -ErrorAction SilentlyContinue
-                    }
-                    catch {
-                        Write-MyWarning $_.Exception.Message
-                    }
-                }
-            }
-
-            Write-MyStep -Label 'Defender exclusions' -Value 'NodeRunner process added' -Status OK
-            $Processes = @(
-                "$InstallFolder\Bin|ComplianceAuditService.exe,Microsoft.Exchange.Directory.TopologyService.exe,Microsoft.Exchange.EdgeSyncSvc.exe,Microsoft.Exchange.Notifications.Broker.exe,Microsoft.Exchange.ProtectedServiceHost.exe,Microsoft.Exchange.RPCClientAccess.Service.exe,Microsoft.Exchange.Search.Service.exe,Microsoft.Exchange.Store.Service.exe,Microsoft.Exchange.Store.Worker.exe,MSExchangeCompliance.exe,MSExchangeDagMgmt.exe,MSExchangeDelivery.exe,MSExchangeFrontendTransport.exe,MSExchangeMailboxAssistants.exe,MSExchangeMailboxReplication.exe,MSExchangeRepl.exe,MSExchangeSubmission.exe,MSExchangeThrottling.exe,OleConverter.exe,UmService.exe,UmWorkerProcess.exe,wsbexchange.exe,EdgeTransport.exe,Microsoft.Exchange.AntispamUpdateSvc.exe,Microsoft.Exchange.Diagnostics.Service.exe,Microsoft.Exchange.Servicehost.exe,MSExchangeHMHost.exe,MSExchangeHMWorker.exe,MSExchangeTransport.exe,MSExchangeTransportLogSearch.exe",
-                "$InstallFolder\FIP-FS\Bin|fms.exe,ScanEngineTest.exe,ScanningProcess.exe,UpdateService.exe",
-                "$InstallFolder|Bin\Search\Ceres|HostController\HostControllerService.exe,Runtime\1.0\Noderunner.exe,ParserServer\ParserServer.exe",
-                "$InstallFolder|FrontEnd\PopImap|Microsoft.Exchange.Imap4.exe,Microsoft.Exchange.Pop3.exe",
-                "$InstallFolder|ClientAccess\PopImap\Microsoft.Exchange.Imap4service.exe,Microsoft.Exchange.Pop3service.exe",
-                "$InstallFolder|FrontEnd\CallRouter|Microsoft.Exchange.UM.CallRouter.exe",
-                "$InstallFolder|TransportRoles\agents\Hygiene\Microsoft.Exchange.ContentFilter.Wrapper.exe"
-            )
-
-            foreach ( $Process in $Processes) {
-                $Parts = $Process -split '\|'
-                $Items = $Parts[1] -split ','
-                foreach ( $Item in $Items) {
-                    $ExcludeProcess = Join-Path -Path $Parts[0] -ChildPath $Item
-                    Write-MyVerbose "WindowsDefender: Excluding process $ExcludeProcess"
-                    try {
-                        Add-MpPreference -ExclusionProcess $ExcludeProcess -ErrorAction SilentlyContinue
-                    }
-                    catch {
-                        Write-MyWarning $_.Exception.Message
-                    }
-                }
-            }
-
-            $Extensions = 'dsc', 'txt', 'cfg', 'grxml', 'lzx', 'config', 'chk', 'edb', 'jfm', 'jrs', 'log', 'que'
-            foreach ( $Extension in $Extensions) {
-                $ExcludeExtension = '.{0}' -f $Extension
-                Write-MyVerbose "WindowsDefender: Excluding extension $ExcludeExtension"
-                try {
-                    Add-MpPreference -ExclusionExtension $ExcludeExtension -ErrorAction SilentlyContinue
-                }
-                catch {
-                    Write-MyWarning $_.Exception.Message
-                }
-            }
-            Register-ExecutedCommand -Category 'Hardening' -Command ("Add-MpPreference -ExclusionPath '{0}\Mailbox','{0}\Logging','{0}\FIP-FS',...  # see chapter 8.5 for complete path list" -f $InstallFolder)
-            Register-ExecutedCommand -Category 'Hardening' -Command ("Add-MpPreference -ExclusionProcess '{0}\Bin\MSExchangeDelivery.exe','{0}\Bin\MSExchangeTransport.exe',...  # see chapter 8.5 for complete process list" -f $InstallFolder)
-            Register-ExecutedCommand -Category 'Hardening' -Command 'Add-MpPreference -ExclusionExtension .edb,.jrs,.jfm,.chk,.log,.que,.cfg,.grxml,.lzx,.config,.dsc,.txt'
+    function Get-DefenderExclusionList( [string]$InstallFolder, [bool]$Edge, [bool]$Ex2016) {
+        # Source: https://learn.microsoft.com/en-us/exchange/antispam-and-antimalware/windows-antivirus-software
+        # w3wp.exe is deliberately absent: Microsoft does not list it, and excluding it would hide web shells.
+        $paths = @('TransportRoles\Data\Queue', 'TransportRoles\Data\SenderReputation', 'TransportRoles\Data\Temp',
+            'TransportRoles\Logs', 'TransportRoles\Pickup', 'TransportRoles\Replay', 'Working\OleConverter')
+        $procs = @('Bin\EdgeTransport.exe', 'Bin\Microsoft.Exchange.AntispamUpdateSvc.exe',
+            'TransportRoles\agents\Hygiene\Microsoft.Exchange.ContentFilter.Wrapper.exe',
+            'Bin\Microsoft.Exchange.Diagnostics.Service.exe', 'Bin\Microsoft.Exchange.ProtectedServiceHost.exe',
+            'Bin\Microsoft.Exchange.Servicehost.exe', 'Bin\MSExchangeHMHost.exe', 'Bin\MSExchangeHMWorker.exe',
+            'Bin\MSExchangeTransport.exe', 'Bin\MSExchangeTransportLogSearch.exe')
+        $exts = @('.config', '.chk', '.edb', '.jfm', '.jrs', '.jsl', '.log', '.que')
+        $absPaths = @(); $absProcs = @()
+        if ($Edge) {
+            $paths += 'TransportRoles\Data\Adam', 'TransportRoles\Data\IpFilter'
+            $procs += 'Bin\Microsoft.Exchange.EdgeCredentialSvc.exe'
+            $absProcs += "$env:SystemRoot\System32\Dsamain.exe"
         }
         else {
-            Write-MyVerbose 'Windows Defender not installed'
+            $paths += 'ClientAccess\OAB', 'FIP-FS', 'GroupMetrics', 'Logging', 'Mailbox'
+            $absPaths += "$env:SystemRoot\Cluster", "$env:SystemDrive\inetpub\temp\IIS Temporary Compressed Files", "$env:SystemRoot\Temp\OICE_*"
+            $procs += @('ComplianceAuditService', 'Microsoft.Exchange.Directory.TopologyService', 'Microsoft.Exchange.EdgeSyncSvc',
+                'Microsoft.Exchange.Notifications.Broker', 'Microsoft.Exchange.RPCClientAccess.Service', 'Microsoft.Exchange.Search.Service',
+                'Microsoft.Exchange.Store.Service', 'Microsoft.Exchange.Store.Worker', 'MSExchangeCompliance', 'MSExchangeDagMgmt',
+                'MSExchangeDelivery', 'MSExchangeFrontendTransport', 'MSExchangeMailboxAssistants', 'MSExchangeMailboxReplication',
+                'MSExchangeRepl', 'MSExchangeSubmission', 'MSExchangeThrottling', 'OleConverter', 'wsbexchange') | ForEach-Object { "Bin\$_.exe" }
+            $procs += @('fms', 'ScanEngineTest', 'ScanningProcess', 'UpdateService') | ForEach-Object { "FIP-FS\Bin\$_.exe" }
+            $procs += 'Bin\Search\Ceres\HostController\HostControllerService.exe', 'Bin\Search\Ceres\Runtime\1.0\Noderunner.exe',
+                'Bin\Search\Ceres\ParserServer\ParserServer.exe', 'FrontEnd\PopImap\Microsoft.Exchange.Imap4.exe',
+                'FrontEnd\PopImap\Microsoft.Exchange.Pop3.exe', 'ClientAccess\PopImap\Microsoft.Exchange.Imap4service.exe',
+                'ClientAccess\PopImap\Microsoft.Exchange.Pop3service.exe'
+            $absProcs += "$env:SystemRoot\System32\inetsrv\inetinfo.exe"
+            $exts += '.dsc', '.txt', '.lzx'
+            if ($Ex2016) {
+                $paths += 'UnifiedMessaging\Grammars', 'UnifiedMessaging\Prompts', 'UnifiedMessaging\Temp', 'UnifiedMessaging\Voicemail'
+                $procs += 'FrontEnd\CallRouter\Microsoft.Exchange.UM.CallRouter.exe', 'Bin\UmService.exe', 'Bin\UmWorkerProcess.exe'
+                $exts  += '.cfg', '.grxml'
+            }
         }
+        return @{
+            Paths      = @($paths | ForEach-Object { Join-Path $InstallFolder $_ }) + $absPaths
+            Processes  = @($procs | ForEach-Object { Join-Path $InstallFolder $_ }) + $absProcs
+            Extensions = $exts
+        }
+    }
+
+    function Enable-WindowsDefenderExclusions {
+        # Requires EMS for the database paths; everything else works without it.
+        if (-not (Get-Command -Name Add-MpPreference -ErrorAction SilentlyContinue)) {
+            Write-MyVerbose 'Windows Defender not installed'
+            return
+        }
+        $InstallFolder = (Get-ItemProperty -Path $EXCHANGEINSTALLKEY -Name MsiInstallPath -ErrorAction SilentlyContinue).MsiInstallPath
+        if (-not $InstallFolder) { $InstallFolder = $State['TargetPath'] }
+        if (-not $InstallFolder) { $InstallFolder = 'C:\Program Files\Microsoft\Exchange Server\V15' }
+        $InstallFolder = $InstallFolder.TrimEnd('\')
+
+        $list = Get-DefenderExclusionList -InstallFolder $InstallFolder -Edge ([bool]$State['InstallEdge']) -Ex2016 ($State['MajorSetupVersion'] -eq $EX2016_MAJOR)
+
+        # Databases and logs outside the install folder (custom MDBDBPath/MDBLogPath, further databases)
+        if (-not $State['InstallEdge']) {
+            try {
+                foreach ($db in @(Get-MailboxDatabase -Server $env:COMPUTERNAME -ErrorAction Stop)) {
+                    $edb    = [string]$db.EdbFilePath
+                    $folder = Split-Path -Path $edb -Parent
+                    # Never exclude a whole volume when the database sits in a drive root
+                    if ($folder -match '^[A-Za-z]:\\?$') { $folder = $edb }
+                    $list.Paths += $folder
+                    if ([string]$db.LogFolderPath -notmatch '^[A-Za-z]:\\?$') { $list.Paths += [string]$db.LogFolderPath }
+                }
+            }
+            catch { Write-MyWarning ('Defender exclusions: could not read database paths: {0}' -f $_.Exception.Message) }
+        }
+        $list.Paths = @($list.Paths | Where-Object { $_ } | Sort-Object -Unique)
+
+        $failed = 0
+        foreach ($set in @(@{ P = 'ExclusionPath'; V = $list.Paths }, @{ P = 'ExclusionProcess'; V = $list.Processes }, @{ P = 'ExclusionExtension'; V = $list.Extensions })) {
+            foreach ($value in $set.V) {
+                Write-MyVerbose ('WindowsDefender: {0} {1}' -f $set.P, $value)
+                $mpArgs = @{ $set.P = $value }
+                try { Add-MpPreference @mpArgs -ErrorAction Stop }
+                catch { $failed++; Write-MyVerbose ('WindowsDefender: {0}' -f $_.Exception.Message) }
+            }
+        }
+        if ($failed) { Write-MyWarning ('Defender exclusions: {0} entries could not be set (managed by policy?)' -f $failed) }
+        else { Write-MyStep -Label 'Defender exclusions' -Value ('{0} paths, {1} processes, {2} extensions' -f $list.Paths.Count, $list.Processes.Count, $list.Extensions.Count) -Status OK }
+
+        Register-ExecutedCommand -Category 'Hardening' -Command ("Add-MpPreference -ExclusionPath '{0}\TransportRoles\Logs','{0}\TransportRoles\Data\Queue',...  # see chapter 8.5 for complete path list" -f $InstallFolder)
+        Register-ExecutedCommand -Category 'Hardening' -Command ("Add-MpPreference -ExclusionProcess '{0}\Bin\EdgeTransport.exe','{0}\Bin\MSExchangeTransport.exe',...  # see chapter 8.5 for complete process list" -f $InstallFolder)
+        Register-ExecutedCommand -Category 'Hardening' -Command ('Add-MpPreference -ExclusionExtension {0}' -f ($list.Extensions -join ','))
     }
 
     function Disable-DefenderTamperProtection {
@@ -11144,7 +11436,8 @@ $body
         # VC++ 2013 (12.0) and older standalone redistributables do not write to
         # the VisualStudio\{ver}\VC\Runtimes path — they only register here.
         if (-not $presence) {
-            $yearMap = @{ '10.0' = '2010'; '11.0' = '2012'; '12.0' = '2013'; '14.0' = '2015' }
+            # 14.0 is intentionally absent: v14 always writes the x64 Runtimes key, and a name match could hit x86.
+            $yearMap = @{ '10.0' = '2010'; '11.0' = '2012'; '12.0' = '2013' }
             $yearStr  = $yearMap[$version]
             if ($yearStr) {
                 foreach ($hive in @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
@@ -11192,6 +11485,20 @@ $body
             Write-MyVerbose ('Could not find Visual C++ v{0} Runtime installed' -f $version)
         }
         return $presence
+    }
+
+    function Install-VCRuntime14 {
+        # Visual C++ v14 x64: required by Exchange SE CU1+ (replaces VC++ 2012/2013)
+        if (Get-VCRuntime -version '14.0') {
+            Write-MyStep -Label 'Visual C++ v14 Runtime' -Value 'already installed' -Status OK
+            return
+        }
+        Install-MyPackage "" "Visual C++ v14 Redistributable" "vc_redist.x64.exe" "https://aka.ms/vc14/vc_redist.x64.exe" ("/install", "/quiet", "/norestart")
+        if (-not (Get-VCRuntime -version '14.0')) {
+            Write-MyError 'Visual C++ v14 Redistributable installation could not be verified — Exchange Setup will fail. Check the installer manually.'
+            exit $ERR_PROBLEMPACKAGESETUP
+        }
+        Write-MyStep -Label 'Visual C++ v14 Runtime' -Value 'installed' -Status OK
     }
 
     function Start-DisableMSExchangeAutodiscoverAppPoolJob {
@@ -11388,6 +11695,7 @@ $body
             EnableAMSI          = @{ Category='TLS'; Label='Enable AMSI';                    Default=$true;  Description='Antimalware Scan Interface for Exchange transport and OWA.' }
             EnableTLS12         = @{ Category='TLS'; Label='Enforce TLS 1.2';                Default=$true;  Description='Enforce TLS 1.2; disables TLS 1.0/1.1 on SChannel and .NET StrongCrypto.' }
             EnableTLS13         = @{ Category='TLS'; Label='Enable TLS 1.3';                 Default=$true;  Description='Enable TLS 1.3 (Windows Server 2022+).'; Condition={ [System.Version]$script:FullOSVersion -ge [System.Version]$script:WS2022_PREFULL } }
+            SmtpTLS13           = @{ Category='TLS'; Label='SMTP TLS 1.3 (SE CU1+)';         Default=$false; Description='SE CU1+: outbound SMTP TLS 1.3 by routing Send Connectors through Front End Transport (org-wide, changes mail flow path); on Edge via registry. Inbound is on by default.'; Condition={ [System.Version]$script:FullOSVersion -ge [System.Version]$script:WS2022_PREFULL } }
             DoNotEnableEP       = @{ Category='TLS'; Label='Opt-out: Extended Protection';   Default=$false; Description='Skip Extended Protection configuration. Required for Hybrid + Modern Hybrid Topology where EP is incompatible.' }
 
             # ─── Security / Hardening ────────────────────────────────────────
@@ -11431,6 +11739,7 @@ $body
             MaxMessageSize150MB = @{ Category='ExchangePolicy'; Label='Max message size 150MB';  Default=$true;  Description='Raise org-wide + Frontend receive connector max message size to 150 MB.' }
             MessageExpiration7d = @{ Category='ExchangePolicy'; Label='Expiration 7 days';       Default=$true;  Description='Extend transport message expiration to 7 days. Condition: not CopyServerConfig.'; Condition={ -not $script:State['CopyServerConfig'] } }
             HtmlNDR             = @{ Category='ExchangePolicy'; Label='HTML NDR formatting';     Default=$true;  Description='Set-TransportConfig -InternalDsnSendHtml / -ExternalDsnSendHtml.' }
+            BlockOldEAS         = @{ Category='ExchangePolicy'; Label='Block EAS below 16.1';    Default=$false; Description='SE CU1+: org-wide block of ActiveSync protocol versions older than 16.1. Older mobile clients lose access.' }
             ShadowRedundancy    = @{ Category='ExchangePolicy'; Label='Shadow Redundancy';       Default=$false; Description='Prefer remote DAG member for shadow copies. DAG-only.'; Condition={ [bool]$script:State['DAGName'] } }
             SafetyNet2d         = @{ Category='ExchangePolicy'; Label='Safety Net 2d hold';      Default=$true;  Description='Safety Net hold time set to 2 days.' }
 
@@ -11444,6 +11753,7 @@ $body
             AccessNamespaceMail = @{ Category='PostConfig'; Label='Access Namespace mail config'; Default=$true; Description='Add Access Namespace as Authoritative Accepted Domain and set it as primary SMTP in the default Email Address Policy. Removes .local/nonroutable templates. Skipped for existing orgs.'; Condition={ [bool]$script:State['Namespace'] -and -not [bool]$script:State['ExistingOrg'] } }
             SkipHealthCheck     = @{ Category='PostConfig'; Label='Opt-out: HealthChecker';  Default=$false; Description='Skip CSS-Exchange HealthChecker run at end of Phase 6.' }
             RBACReport          = @{ Category='PostConfig'; Label='RBAC Report';             Default=$true;  Description='Generate RBAC (role assignments / role groups) HTML report.' }
+            RemoveObsoletePrereqs = @{ Category='PostConfig'; Label='Remove UCMA / VC++ 2012+2013'; Default=$false; Description='After an upgrade to SE CU1+: uninstall UCMA 4.0, its speech components and VC++ 2012/2013 x64. Check other applications on the server first.' }
             RunEOMT             = @{ Category='PostConfig'; Label='Run EOMT';                Default=$false; Description='Run CSS-Exchange Emergency Mitigation Tool (legacy CUs; no-op on current CUs).' }
 
             # ─── Install-Flow / Debug ────────────────────────────────────────
@@ -11695,7 +12005,6 @@ $body
         if ($State['Autopilot'] -or -not [Environment]::UserInteractive) { return $null }
 
         $timeoutSec = 300
-        $keyPattern = '^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$'
 
         Write-Host ''
         Write-Host '  Exchange Server product key (optional)' -ForegroundColor Cyan
@@ -11734,7 +12043,7 @@ $body
             return $null
         }
         $keyInput = $keyInput.Trim().ToUpperInvariant()
-        if ($keyInput -match $keyPattern) {
+        if (Test-ProductKeyFormat $keyInput) {
             Write-MyStep -Label 'License key' -Value 'provided (activates in Phase 6)' -Status OK
             return $keyInput
         }
@@ -12980,13 +13289,13 @@ $body
         if (-not $State['LicenseKey']) {
             if ($LicenseKey) {
                 # Provided via cmdline or config file
-                $State['LicenseKey'] = $LicenseKey
+                $State['LicenseKey'] = Protect-LicenseKey $LicenseKey
                 Write-MyStep -Label 'License key' -Value 'provided (will activate in Phase 6)' -Status OK
             }
             elseif (-not [bool]$Autopilot -and -not [bool]$InstallEdge -and
                     -not [bool]$InstallManagementTools -and -not [bool]$InstallRecipientManagement) {
                 # Copilot interactive mode: offer the prompt with 5-minute auto-skip
-                $State['LicenseKey'] = Invoke-LicenseKeyPrompt
+                $State['LicenseKey'] = Protect-LicenseKey (Invoke-LicenseKeyPrompt)
             }
             else {
                 $State['LicenseKey'] = $null
@@ -13309,20 +13618,27 @@ $body
                         }
                     }
 
-                    if (Get-VCRuntime -version '11.0') {
-                        Write-MyStep -Label 'Visual C++ 2012 Runtime' -Value 'already installed' -Status OK
+                    if (Test-SetupIsSECU1) {
+                        Write-MyVerbose 'Exchange SE CU1+: Visual C++ v14 replaces VC++ 2012/2013 — will be checked in Phase 2'
                         $State["VCRedist2012"] = $False
-                    } else {
-                        Write-MyVerbose 'Visual C++ 2012 Runtime not detected — will install in Phase 2'
-                        $State["VCRedist2012"] = $True
-                    }
-
-                    if (Get-VCRuntime -version '12.0' -MinBuild '12.0.40664') {
-                        Write-MyStep -Label 'Visual C++ 2013 Runtime' -Value 'already installed' -Status OK
                         $State["VCRedist2013"] = $False
-                    } else {
-                        Write-MyVerbose 'Visual C++ 2013 Runtime not detected or outdated — will install in Phase 2'
-                        $State["VCRedist2013"] = $True
+                    }
+                    else {
+                        if (Get-VCRuntime -version '11.0') {
+                            Write-MyStep -Label 'Visual C++ 2012 Runtime' -Value 'already installed' -Status OK
+                            $State["VCRedist2012"] = $False
+                        } else {
+                            Write-MyVerbose 'Visual C++ 2012 Runtime not detected — will install in Phase 2'
+                            $State["VCRedist2012"] = $True
+                        }
+
+                        if (Get-VCRuntime -version '12.0' -MinBuild '12.0.40664') {
+                            Write-MyStep -Label 'Visual C++ 2013 Runtime' -Value 'already installed' -Status OK
+                            $State["VCRedist2013"] = $False
+                        } else {
+                            Write-MyVerbose 'Visual C++ 2013 Runtime not detected or outdated — will install in Phase 2'
+                            $State["VCRedist2013"] = $True
+                        }
                     }
 
                 }
@@ -13393,7 +13709,9 @@ $body
 
                 # Check if need to install VC++ Runtimes
                 Write-PhaseProgress -Activity 'Exchange Installation' -Status 'Phase 2 of 6: Visual C++ Runtimes' -PercentComplete 50
-                # VC++ 2012 (v11.0): required for Exchange 2016 CU23, Exchange 2019, SE and Edge Transport role (flagged by HealthChecker)
+                if (Test-SetupIsSECU1) { Install-VCRuntime14 }
+
+                # VC++ 2012 (v11.0): required for Exchange 2016 CU23, Exchange 2019, SE RTM and Edge Transport role (flagged by HealthChecker)
                 if ( -not (Get-VCRuntime -version '11.0') ) {
                     if ($State["VCRedist2012"]) {
                         Install-MyPackage "" "Visual C++ 2012 Redistributable" "vcredist_x64_2012.exe" "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe" ("/install", "/quiet", "/norestart")
@@ -13407,7 +13725,7 @@ $body
                     Write-MyStep -Label 'Visual C++ 2012 Runtime' -Value 'already installed' -Status OK
                 }
 
-                # VC++ 2013 (v12.0): required for Exchange 2016 CU23, 2019 and SE; minimum 12.0.40664 (KB4538461)
+                # VC++ 2013 (v12.0): required for Exchange 2016 CU23, 2019 and SE RTM; minimum 12.0.40664 (KB4538461)
                 if ( -not (Get-VCRuntime -version '12.0' -MinBuild '12.0.40664') ) {
                     if ($State["VCRedist2013"]) {
                         # VC++ 2013 x64 12.0.40664.0 — High-DPI aware build (aka.ms/highdpimfc2013x64enu)
@@ -13441,7 +13759,10 @@ $body
                 if ( !($State['InstallEdge'])) {
                     Write-MyVerbose 'Installing Exchange prerequisites (continued)'
                     Write-PhaseProgress -Activity 'Exchange Installation' -Status 'Phase 3 of 6: UCMA Runtime' -PercentComplete 20
-                    if ( [System.Version]$FullOSVersion -ge [System.Version]$WS2019_PREFULL -and (Test-ServerCore) ) {
+                    if (Test-SetupIsSECU1) {
+                        Write-MyStep -Label 'UCMA Runtime' -Value 'not required (Exchange SE CU1+)' -Status Info
+                    }
+                    elseif ( [System.Version]$FullOSVersion -ge [System.Version]$WS2019_PREFULL -and (Test-ServerCore) ) {
                         Install-MyPackage "{41D635FE-4F9D-47F7-8230-9B29D6D42D31}" "Unified Communications Managed API 4.0 Runtime (Core)" "Setup.exe" (Join-Path -Path $State['SourcePath'] -ChildPath 'UcmaRedist\Setup.exe') ("/quiet", "/norestart") -NoDownload
                     }
                     else {
@@ -13532,7 +13853,6 @@ $body
                 }
 
                 Write-PhaseProgress -Activity 'Exchange Installation' -Status 'Phase 5 of 6: Post-configuration' -PercentComplete 0
-                Step-P5 'Windows Defender exclusions';  Enable-WindowsDefenderExclusions
                 Step-P5 'Power plan';                   Register-ExecutedCommand -Category 'Hardening' -Command 'powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  # High Performance';   Enable-HighPerformancePowerPlan
                 Step-P5 'NIC power management';         Register-ExecutedCommand -Category 'Hardening' -Command 'Get-NetAdapterPowerManagement | Set-NetAdapterPowerManagement -WakeOnMagicPacket Disabled -WakeOnPattern Disabled';  Disable-NICPowerManagement
                 Step-P5 'Page file';                    Set-Pagefile
@@ -13570,6 +13890,7 @@ $body
 
                 Step-P5 'Exchange module + search tuning'
                 Import-ExchangeModule
+                Step-P5 'Windows Defender exclusions';  Enable-WindowsDefenderExclusions  # needs EMS for database paths
                 Register-ExecutedCommand -Category 'ExchangeTuning' -Command "Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Search\SystemParameters' CtsProcessorAffinityPercentage 0"
                 Set-CtsProcessorAffinityPercentage
                 Register-ExecutedCommand -Category 'ExchangeTuning' -Command "Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics' EnableSerializationDataSigning 1"
@@ -13580,7 +13901,7 @@ $body
                 Enable-MAPIFrontEndServerGC
 
                 if ( $State["EnableECC"]) {
-                    Register-ExecutedCommand -Category 'Hardening' -Command "New-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics' -Name EnableEccCertificateSupport -Value 1 -Type String -Force"
+                    if (-not (Test-SetupIsSECU1)) { Register-ExecutedCommand -Category 'Hardening' -Command "New-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics' -Name EnableEccCertificateSupport -Value 1 -Type String -Force" }
                     Enable-ECC
                 }
                 if ( $State["EnableCBC"]) {
@@ -13594,6 +13915,10 @@ $body
                     Register-ExecutedCommand -Category 'ExchangeTuning' -Command 'New-SettingOverride -Name "AMSI" -Component "Cafe" -Section "HttpRequestFiltering" -Parameters @("Enabled=True") -Reason "EXpress"'
                     Enable-AMSI
                 }
+
+                if ( $State['BlockOldEAS']) { Enable-EASVersionBlock }
+                # Mailbox role: runs in Phase 6, after this server was added to the Send Connectors
+                if ( $State['SmtpTLS13'] -and $State['InstallEdge']) { Enable-SmtpTLS13 }
 
                 if ( $State["InstallMailbox"] ) {
                     # Insert your own Mailbox Server code here
@@ -13652,29 +13977,6 @@ $body
                 # Capture W3SVC PID before SU so we can detect whether the installer restarted IIS.
                 $w3svcPidBeforeSU = (Get-CimInstance Win32_Service -Filter "Name='W3SVC'" -ErrorAction SilentlyContinue).ProcessId
                 Step-P5 'Exchange Security Updates'
-                if ( $State["IncludeFixes"]) {
-                    Write-MyVerbose 'Installing additional recommended hotfixes and security updates for Exchange'
-
-                    $ImagePathVersion = Get-DetectedFileVersion ( (Get-CimInstance -Query 'SELECT * FROM win32_service WHERE name="MSExchangeServiceHost"').PathName.Trim('"') )
-                    Write-MyVerbose ('Installed Exchange MSExchangeIS version {0}' -f $ImagePathVersion)
-
-                    switch ( $State['ExSetupVersion']) {
-                        $EX2019SETUPEXE_CU14 {
-                            Install-MyPackage 'KB5049233' 'Security Update For Exchange Server 2019 CU14 SU3 V2' 'Exchange2019-KB5049233-x64-en.exe' 'https://download.microsoft.com/download/8/0/b/80b356e4-f7b1-4e11-9586-d3132a7a2fc3/Exchange2019-KB5049233-x64-en.exe' ('/passive')
-                        }
-                        $EX2019SETUPEXE_CU13 {
-                            Install-MyPackage 'KB5049233' 'Security Update For Exchange Server 2019 CU13 SU7 V2' 'Exchange2019-KB5049233-x64-en.exe' 'https://download.microsoft.com/download/4/e/5/4e5cbbcc-5894-457d-88c4-c0b2ff7f208f/Exchange2019-KB5049233-x64-en.exe' ('/passive')
-                        }
-                        $EX2016SETUPEXE_CU23 {
-                            Install-MyPackage 'KB5049233' 'Security Update For Exchange Server 2016 CU23 SU14 V2' 'Exchange2016-KB5049233-x64-en.exe' 'https://download.microsoft.com/download/0/9/9/0998c26c-8eb6-403a-b97a-ae44c4db5e20/Exchange2016-KB5049233-x64-en.exe' ('/passive')
-                        }
-                        default {
-
-                        }
-                    }
-
-                }
-
                 # Install Exchange Security Update if available and requested
                 Install-ExchangeSecurityUpdate
 
@@ -13691,6 +13993,7 @@ $body
                 # EOMT — optional CVE mitigation tool (no EMS required)
                 Step-P5 'EOMT'
                 Invoke-EOMT
+                if ($State['RemoveObsoletePrereqs']) { Remove-ObsoletePrerequisites }
                 if ($p5LastDesc) { Write-MyVerbose ('{0} took {1:F1}s' -f $p5LastDesc, $p5Sw.Elapsed.TotalSeconds) }
 
                 # ECC / CBC / AMSI SettingOverride changes need a W3SVC/WAS restart to take effect.
@@ -13773,6 +14076,7 @@ $body
                 if (-not $State['InstallEdge']) {
                     Write-PhaseProgress -Activity 'Exchange Installation' -Status 'Phase 6 of 6: Send Connectors' -PercentComplete 35
                     Add-ServerToSendConnectors
+                    if ($State['SmtpTLS13']) { Enable-SmtpTLS13 }
                 }
 
                 # Server Manager stays disabled permanently on Exchange servers (set machine-wide in Phase 5)

@@ -157,16 +157,14 @@ Describe 'ExchangeSUMap structure' {
     # Validates the map entries are well-formed without making network calls.
 
     BeforeAll {
-        $ExchangeSUMap = @{
-            '15.02.2562.017' = @{ KB='KB5074992'; FileName='ExchangeSubscriptionEdition-KB5074992-x64-en.exe'; URL=''; TargetVersion='15.02.2562.037' }
-            '15.02.1748.008' = @{ KB='KB5049233'; FileName='Exchange2019-KB5049233-x64-en.exe';    URL='https://download.microsoft.com/download/8/0/b/80b356e4-f7b1-4e11-9586-d3132a7a2fc3/Exchange2019-KB5049233-x64-en.exe';    TargetVersion='15.02.1748.016' }
-            '15.02.1544.004' = @{ KB='KB5049233'; FileName='Exchange2019-KB5049233-x64-en.exe';    URL='https://download.microsoft.com/download/8/0/b/80b356e4-f7b1-4e11-9586-d3132a7a2fc3/Exchange2019-KB5049233-x64-en.exe';    TargetVersion='15.02.1544.014' }
-            '15.02.1258.012' = @{ KB='KB5049233'; FileName='Exchange2019-KB5049233-x64-en.exe';    URL='https://download.microsoft.com/download/4/e/5/4e5cbbcc-5894-457d-88c4-c0b2ff7f208f/Exchange2019-KB5049233-x64-en.exe';    TargetVersion='15.02.1258.032' }
-            '15.01.2507.006' = @{ KB='KB5049233'; FileName='Exchange2016-KB5049233-x64-en.exe';    URL='https://download.microsoft.com/download/0/9/9/0998c26c-8eb6-403a-b97a-ae44c4db5e20/Exchange2016-KB5049233-x64-en.exe';    TargetVersion='15.01.2507.043' }
-        }
+        $distPath = Join-Path $PSScriptRoot 'dist\EXpress.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($distPath, [ref]$null, [ref]$null)
+        $mapAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$ExchangeSUMap' }, $true)
+        . ([scriptblock]::Create($mapAst.Extent.Text))
     }
 
     It 'Has entries for all supported CU versions' {
+        $ExchangeSUMap.Keys | Should -Contain '15.02.2956.004'   # Exchange SE CU1
         $ExchangeSUMap.Keys | Should -Contain '15.02.2562.017'   # Exchange SE RTM
         $ExchangeSUMap.Keys | Should -Contain '15.02.1748.008'   # Exchange 2019 CU15
         $ExchangeSUMap.Keys | Should -Contain '15.02.1544.004'   # Exchange 2019 CU14
@@ -714,5 +712,337 @@ Describe 'F25 Advanced Configuration' {
                 $psd1.ContainsKey($k) | Should -BeFalse -Because "$k was migrated into AdvancedFeatures"
             }
         }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Exchange SE CU1 — functions are extracted from the merged script, not copied.
+# ---------------------------------------------------------------------------
+Describe 'Exchange SE CU1 support' {
+
+    BeforeAll {
+        $distPath = Join-Path $PSScriptRoot 'dist\EXpress.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($distPath, [ref]$null, [ref]$null)
+        $wanted = @('Test-SetupIsSECU1','Get-UpgradeProductKey','Get-LicenseKey','Test-ProductKeyFormat','Install-EXpress_','Get-SetupTextVersion',
+            'ConvertTo-ExchangeBuild','Enable-SmtpTLS13','Enable-EASVersionBlock','Get-LatestSUBuildFromHC','Invoke-Process','Install-VCRuntime14')
+        $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $n.Name }, $true) |
+            ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
+        $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $n.Left.Extent.Text -match '^\$(EX2016SETUPEXE_|EX2019SETUPEXE_|EXSESETUPEXE_|EXSE_EVALUATION_KEY|WS2022_PREFULL|ERR_PROBLEM)' }, $true) |
+            ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
+
+        function Write-MyStep    { param($Label, $Value, $Status) }
+        function Write-MyVerbose { param($m) $script:verbose += @([string]$m) }
+        function Write-MyWarning { param($m) $script:warnings += @([string]$m) }
+        function Write-MyError   { param($m) }
+        function Register-ExecutedCommand { param($Category, $Command) }
+        function Invoke-SetupAssist { }
+        function Get-InstalledExSetupVersion { }
+        function Get-VCRuntime { param($version, $MinBuild) }
+        function Install-MyPackage { }
+        function Set-RegistryValue { param($Path, $Name, $Value, $PropertyType) }
+        function Get-SendConnector { }
+        function Set-SendConnector { param($Identity, $FrontendProxyEnabled) }
+        function Get-ExchangeServer { param($Identity) }
+        function Get-SettingOverride { }
+        function New-SettingOverride { param($Name, $Component, $Section, $Parameters, $Reason) }
+        function Get-ExchangeDiagnosticInfo { param($Process, $Component, $Argument) }
+        $FullOSVersion = '10.0.26100'
+        $cu1 = '15.02.2956.004'; $rtm = '15.02.2562.017'
+        $key = 'AAAAA-BBBBB-CCCCC-DDDDD-EEEEE'
+    }
+
+    BeforeEach {
+        $State = @{ ExSetupVersion = $cu1; SourcePath = 'X:\'; IAcceptSwitch = '/IAccept'; EnableTLS13 = $true }
+        $script:verbose = @(); $script:warnings = @()
+    }
+
+    It 'Recognises SE CU1 and its SU build' {
+        Get-SetupTextVersion $cu1 | Should -BeLike '*SE CU1*'
+        Get-SetupTextVersion '15.02.2956.006' | Should -BeLike '*SE CU1*'
+        Get-SetupTextVersion '15.02.2562.058' | Should -BeLike '*SE RTM*'
+    }
+
+    It 'Test-SetupIsSECU1: <Version> -> <Expected>' -TestCases @(
+        @{ Version = '15.02.2956.004'; Expected = $true }
+        @{ Version = '15.02.2562.058'; Expected = $false }
+        @{ Version = '15.02.1748.008'; Expected = $false }
+        @{ Version = $null; Expected = $false }
+        @{ Version = 0; Expected = $false }
+    ) {
+        $State['ExSetupVersion'] = $Version
+        Test-SetupIsSECU1 | Should -Be $Expected
+    }
+
+    It 'Validates product key formats' {
+        Test-ProductKeyFormat $key | Should -BeTrue
+        Test-ProductKeyFormat $EXSE_EVALUATION_KEY | Should -BeTrue
+        Test-ProductKeyFormat 'AAAAA-BBBB-CCCCC-DDDDD-EEEEE' | Should -BeFalse
+        Test-ProductKeyFormat "$key /mode:uninstall" | Should -BeFalse
+    }
+
+    Context 'Install-EXpress_ upgrade handling' {
+        BeforeEach {
+            Mock Get-ItemProperty { [pscustomobject]@{ InstallDate = '20260101' } }
+            $script:setupArgs = $null; $script:installed = [version]'15.2.2562.58'
+            Mock Get-InstalledExSetupVersion { $script:installed }
+            Mock Invoke-Process { $script:setupArgs = $args + @($ArgumentList); $script:installed = [version]'15.2.2956.4'; 0 }
+        }
+
+        It 'Upgrades RTM to CU1 with the supplied key' {
+            $State['LicenseKey'] = $key
+            Install-EXpress_
+            Should -Invoke Invoke-Process -Times 1 -Exactly
+            ($script:setupArgs -join ' ') | Should -Match '/mode:Upgrade'
+            ($script:setupArgs -join ' ') | Should -Match "/ProductKey:$key"
+        }
+
+        It 'Uses the evaluation key when none is supplied' {
+            Install-EXpress_
+            ($script:setupArgs -join ' ') | Should -Match '/ProductKey:0000-0000-0000-0000-0000'
+        }
+
+        It 'Passes no key when upgrading to SE RTM' {
+            $State['ExSetupVersion'] = $rtm; $State['LicenseKey'] = $key
+            $script:installed = [version]'15.2.1748.10'
+            Install-EXpress_
+            ($script:setupArgs -join ' ') | Should -Match '/mode:Upgrade'
+            ($script:setupArgs -join ' ') | Should -Not -Match 'ProductKey'
+        }
+
+        It 'Skips setup when the same or a newer build is installed' {
+            $script:installed = [version]'15.2.2956.6'
+            Install-EXpress_
+            Should -Invoke Invoke-Process -Times 0 -Exactly
+        }
+    }
+
+    It 'Redacts the product key in the process log' {
+        Mock Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+        $null = Invoke-Process $env:SystemRoot 'explorer.exe' @('/mode:Upgrade', "/ProductKey:$key")
+        ($script:verbose -join ' ') | Should -Not -Match $key
+        ($script:verbose -join ' ') | Should -Match '<redacted>'
+    }
+
+    It 'Installs VC++ v14 only when missing' {
+        Mock Install-MyPackage { }
+        Mock Get-VCRuntime { $true }
+        Install-VCRuntime14
+        Should -Invoke Install-MyPackage -Times 0 -Exactly
+        $script:n = 0
+        Mock Get-VCRuntime { $script:n++; $script:n -gt 1 }
+        Install-VCRuntime14
+        Should -Invoke Install-MyPackage -Times 1 -Exactly
+    }
+
+    Context 'Enable-SmtpTLS13' {
+        BeforeEach {
+            Mock Set-SendConnector { }
+            Mock Get-SendConnector { [pscustomobject]@{ Name = 'Out'; Identity = 'Out'; FrontendProxyEnabled = $false; SourceTransportServers = @($env:COMPUTERNAME, 'EX02') } }
+        }
+
+        It 'Parses AdminDisplayVersion strings' {
+            ConvertTo-ExchangeBuild 'Version 15.2 (Build 2956.4)' | Should -Be ([version]'15.2.2956.4')
+            ConvertTo-ExchangeBuild 'garbage' | Should -BeNullOrEmpty
+        }
+
+        It 'Enables the proxy when all source servers run CU1' {
+            Mock Get-ExchangeServer { [pscustomobject]@{ AdminDisplayVersion = 'Version 15.2 (Build 2956.4)' } }
+            Enable-SmtpTLS13
+            Should -Invoke Set-SendConnector -Times 1 -Exactly -ParameterFilter { $FrontendProxyEnabled -eq $true }
+        }
+
+        It 'Leaves connectors shared with older servers alone' {
+            Mock Get-ExchangeServer { [pscustomobject]@{ AdminDisplayVersion = 'Version 15.2 (Build 2562.17)' } }
+            Enable-SmtpTLS13
+            Should -Invoke Set-SendConnector -Times 0 -Exactly
+            $script:warnings.Count | Should -Be 1
+        }
+
+        It 'Does nothing before SE CU1' {
+            $State['ExSetupVersion'] = $rtm
+            Enable-SmtpTLS13
+            Should -Invoke Get-SendConnector -Times 0 -Exactly
+        }
+    }
+
+    It 'EAS block keeps an existing override and skips SE RTM' {
+        Mock New-SettingOverride { }
+        Mock Get-SettingOverride { [pscustomobject]@{ SectionName = 'BlockOldProtocolVersionsForEnterprise' } }
+        Enable-EASVersionBlock
+        Mock Get-SettingOverride { }
+        $State['ExSetupVersion'] = $rtm
+        Enable-EASVersionBlock
+        Should -Invoke New-SettingOverride -Times 0 -Exactly
+        $State['ExSetupVersion'] = $cu1
+        Enable-EASVersionBlock
+        Should -Invoke New-SettingOverride -Times 1 -Exactly
+    }
+
+    It 'HealthChecker lookup picks the SE CU1 block, not another CU1' {
+        $State['SourcesPath'] = "$TestDrive"
+        Set-Content (Join-Path $TestDrive 'HealthChecker.ps1') @'
+"CU1" = (NewCUAndSUObject "15.2.330.5" @{ "Mar21SU" = "15.2.330.11" })
+"CU1" = (NewCUAndSUObject "15.2.2956.4" @{ "Dec26SU" = "15.2.2956.6" })
+'@
+        Get-LatestSUBuildFromHC | Should -Be '15.02.2956.006'
+    }
+}
+
+# ---------------------------------------------------------------------------
+Describe 'SU, Defender, cleanup and license key handling' {
+
+    BeforeAll {
+        $distPath = Join-Path $PSScriptRoot 'dist\EXpress.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($distPath, [ref]$null, [ref]$null)
+        $wanted = @('Get-LatestExchangeSecurityUpdate','Expand-ExchangeSUPatch','Invoke-ExchangeSUPackage','Get-DefenderExclusionList',
+            'Enable-WindowsDefenderExclusions','Remove-ObsoletePrerequisites','Protect-LicenseKey','Get-LicenseKey')
+        $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $n.Name }, $true) |
+            ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
+        $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $n.Left.Extent.Text -match '^\$(ExchangeSUMap|EXSESETUPEXE_CU1|EX2016_MAJOR|EXCHANGEINSTALLKEY)$' }, $true) |
+            ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
+        function Write-MyStep    { param($Label, $Value, $Status) }
+        function Write-MyVerbose { param($m) }
+        function Write-MyWarning { param($m) $script:warnings += @([string]$m) }
+        function Write-MyError   { param($m) }
+        function Register-ExecutedCommand { param($Category, $Command) }
+        function Test-MicrosoftSignature { param($Path) }
+        function Invoke-Process { param($FilePath, $FileName, $ArgumentList) }
+        function Get-InstalledExSetupVersion { }
+        function Get-ObsoletePrerequisites { }
+        function Get-MailboxDatabase { param($Server) }
+        function Add-MpPreference { param($ExclusionPath, $ExclusionProcess, $ExclusionExtension) }
+        $key = 'AAAAA-BBBBB-CCCCC-DDDDD-EEEEE'
+    }
+
+    BeforeEach {
+        $State = @{ SourcesPath = "$TestDrive"; InstallPath = "$TestDrive" }
+        $script:warnings = @()
+    }
+
+    It 'Finds the CU15 SU for both documented CU15 builds' {
+        foreach ($v in '15.02.1748.008', '15.02.1748.010') {
+            $State['SetupVersion'] = $v
+            (Get-LatestExchangeSecurityUpdate).KB | Should -Be 'KB5066367'
+        }
+        $State['SetupVersion'] = '15.02.1118.007'
+        Get-LatestExchangeSecurityUpdate | Should -BeNullOrEmpty
+    }
+
+    It 'Prefers a pre-staged ESU package' {
+        $State['SetupVersion'] = '15.02.1748.008'
+        $file = Join-Path $TestDrive 'Exchange2019-KB5128896-x64-en.exe'
+        Set-Content $file 'x'
+        (Get-LatestExchangeSecurityUpdate).KB | Should -Be 'KB5128896'
+        Remove-Item $file
+    }
+
+    It 'Extracts the embedded MSP from a .NET package' -Skip:($PSVersionTable.PSEdition -eq 'Core') {
+        $res = Join-Path $TestDrive 'Microsoft.Exchange.SecurityPatch.ExeGenerator.Resources.ExchangeServer.msp'
+        Set-Content $res 'msp-payload' -NoNewline
+        $cp = New-Object System.CodeDom.Compiler.CompilerParameters
+        Remove-Item (Join-Path ([IO.Path]::GetTempPath()) 'express-su-*.exe') -ErrorAction SilentlyContinue   # left by earlier runs
+        # Outside TestDrive: the reflection-only load keeps the file locked until the process ends
+        $exe = Join-Path ([IO.Path]::GetTempPath()) ('express-su-{0}.exe' -f [guid]::NewGuid())
+        $cp.GenerateExecutable = $true; $cp.OutputAssembly = $exe
+        $null = $cp.EmbeddedResources.Add($res)
+        $r = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($cp, 'class P { static void Main() {} }')
+        $r.Errors.Count | Should -Be 0
+        Mock Test-MicrosoftSignature { $true }
+        $out = Join-Path $TestDrive 'out.msp'
+        Expand-ExchangeSUPatch $exe $out | Should -BeTrue
+        Get-Content $out -Raw | Should -Be 'msp-payload'
+    }
+
+    Context 'Invoke-ExchangeSUPackage' {
+        BeforeEach { Mock Invoke-Process { 3010 } }
+
+        It 'Installs the MSP without restart' {
+            Mock Test-MicrosoftSignature { $true }
+            Mock Expand-ExchangeSUPatch { $true }
+            Invoke-ExchangeSUPackage 'SU.exe' | Should -Be 3010
+            Should -Invoke Invoke-Process -Times 1 -Exactly -ParameterFilter { $FileName -eq 'SU.msp' -and $ArgumentList -contains '/norestart' }
+        }
+
+        It 'Falls back to the original installer' {
+            Mock Test-MicrosoftSignature { $true }
+            Mock Expand-ExchangeSUPatch { $false }
+            $null = Invoke-ExchangeSUPackage 'SU.exe'
+            Should -Invoke Invoke-Process -Times 1 -Exactly -ParameterFilter { $FileName -eq 'SU.exe' -and $ArgumentList -eq '/passive' }
+        }
+
+        It 'Rejects packages without a Microsoft signature' {
+            Mock Test-MicrosoftSignature { $false }
+            Invoke-ExchangeSUPackage 'SU.exe' | Should -Be -1
+            Should -Invoke Invoke-Process -Times 0 -Exactly
+        }
+    }
+
+    It 'Defender list contains only complete process paths and never w3wp.exe' {
+        foreach ($edge in $true, $false) {
+            $l = Get-DefenderExclusionList -InstallFolder 'C:\Ex' -Edge $edge -Ex2016 $false
+            $l.Processes | ForEach-Object { $_ | Should -Match '^C:\\.+\\[^\\]+\.exe$' }
+            ($l.Processes -join ' ') | Should -Not -Match 'w3wp|\\Um'
+        }
+        (Get-DefenderExclusionList 'C:\Ex' $true $false).Processes | Should -Not -Contain 'C:\Ex\Bin\Microsoft.Exchange.Store.Worker.exe'
+        (Get-DefenderExclusionList 'C:\Ex' $false $true).Processes | Should -Contain 'C:\Ex\Bin\UmService.exe'
+    }
+
+    It 'Defender excludes database folders but never a whole volume' {
+        Mock Get-ItemProperty { [pscustomobject]@{ MsiInstallPath = 'C:\Ex\' } }
+        Mock Get-MailboxDatabase {
+            [pscustomobject]@{ EdbFilePath = 'E:\DB1\DB1.edb'; LogFolderPath = 'L:\DB1' }
+            [pscustomobject]@{ EdbFilePath = 'F:\DB2.edb'; LogFolderPath = 'M:\' }
+        }
+        $script:paths = @()
+        Mock Add-MpPreference { if ($ExclusionPath) { $script:paths += $ExclusionPath } }
+        Enable-WindowsDefenderExclusions
+        $script:paths | Should -Contain 'E:\DB1'
+        $script:paths | Should -Contain 'L:\DB1'
+        $script:paths | Should -Contain 'F:\DB2.edb'
+        $script:paths | Where-Object { $_ -match '^[A-Z]:\\?$' } | Should -BeNullOrEmpty
+    }
+
+    Context 'Remove-ObsoletePrerequisites' {
+        BeforeEach {
+            Mock Get-ObsoletePrerequisites {
+                [pscustomobject]@{ Order = 4; Name = 'VC'; Exe = "$env:SystemRoot\explorer.exe"; Arguments = @('/uninstall') }
+                [pscustomobject]@{ Order = 1; Name = 'UCMA'; Exe = "$env:SystemRoot\explorer.exe"; Arguments = @('/uninstall') }
+            }
+            Mock Invoke-Process { 0 }
+            Mock Test-MicrosoftSignature { $true }
+        }
+
+        It 'Does nothing while an older build is installed' {
+            Mock Get-InstalledExSetupVersion { [version]'15.2.2562.58' }
+            Remove-ObsoletePrerequisites
+            Should -Invoke Invoke-Process -Times 0 -Exactly
+        }
+
+        It 'Runs each uninstaller once on SE CU1' {
+            Mock Get-InstalledExSetupVersion { [version]'15.2.2956.6' }
+            Remove-ObsoletePrerequisites
+            Should -Invoke Invoke-Process -Times 2 -Exactly
+        }
+
+        It 'Never starts an unsigned uninstaller' {
+            Mock Get-InstalledExSetupVersion { [version]'15.2.2956.6' }
+            Mock Test-MicrosoftSignature { $false }
+            Remove-ObsoletePrerequisites
+            Should -Invoke Invoke-Process -Times 0 -Exactly
+            $script:warnings.Count | Should -Be 2
+        }
+    }
+
+    It 'License key is stored encrypted and read back; old plain-text state still works' {
+        $State['LicenseKey'] = Protect-LicenseKey $key
+        $State['LicenseKey'] | Should -Not -Match 'AAAAA-'
+        Get-LicenseKey | Should -Be $key
+        $State['LicenseKey'] = $key
+        Get-LicenseKey | Should -Be $key
+        $State['LicenseKey'] = 'a' * 200
+        Get-LicenseKey | Should -BeNullOrEmpty
+        Protect-LicenseKey $null | Should -BeNullOrEmpty
     }
 }

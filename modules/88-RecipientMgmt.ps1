@@ -55,6 +55,7 @@
             exit $ERR_UNEXPTECTEDPHASE
         }
 
+        if (Test-SetupIsSECU1) { Install-VCRuntime14 }
         Write-MyStep -Label 'Exchange Mgmt Tools setup' -Value '/roles:ManagementTools' -Status Run
         $rc = Invoke-Process -FilePath $State['SourcePath'] -FileName 'setup.exe' -ArgumentList '/mode:install /roles:ManagementTools /IAcceptExchangeServerLicenseTerms_DiagnosticDataOFF'
         if ($rc -ne 0) {
@@ -131,6 +132,8 @@
         # Management Tools only needs the baseline runtimes, not the full Exchange server stack.
         # Reuse existing VC++ helper functions where applicable (Install-MyPackage with the same IDs).
         Write-MyVerbose 'VC++ and URL Rewrite prerequisites are pulled in by setup.exe /roles:ManagementTools on demand'
+        # SE CU1+: Visual C++ v14 is a documented prerequisite for the Management Tools role
+        if (Test-SetupIsSECU1) { Install-VCRuntime14 }
     }
 
     function Install-ManagementToolsOnly {

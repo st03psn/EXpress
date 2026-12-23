@@ -709,7 +709,7 @@
         # Converts Trial (evaluation) to Standard or Enterprise edition.
         # Safe to re-run: Set-ExchangeServer -ProductKey is idempotent.
         # Key is never written to the command registry or logs (redacted).
-        $key = $State['LicenseKey']
+        $key = Get-LicenseKey
         if (-not $key) {
             Write-MyStep -Label 'Exchange license' -Value 'Trial (no key provided)' -Status Info
             return

@@ -538,6 +538,21 @@
                     if ( Test-Path $EXCHANGEINSTALLKEY) {
                         Write-MyStep -Label 'Existing install' -Value 'detected — switching to Upgrade mode' -Status Info
                         $State['Upgrade'] = $true
+                        $installedVer = Get-InstalledExSetupVersion
+                        if ($installedVer -and $installedVer.Minor -ne ([System.Version]$SetupVersion).Minor) {
+                            Write-MyError ('In-place upgrade from build {0} to {1} is not supported. Install Exchange on a new server and migrate.' -f $installedVer, $SetupVersion)
+                            exit $ERR_UNSUPPORTEDEX
+                        }
+                        if (-not $State['NoSetup'] -and $installedVer -and $installedVer -lt [System.Version]$SetupVersion) {
+                            $upgradeKey = Get-UpgradeProductKey $installedVer
+                            if ($upgradeKey -eq $EXSE_EVALUATION_KEY) {
+                                Write-MyWarning 'No LicenseKey specified: the upgrade to Exchange SE CU1+ continues in 180-day evaluation mode. Exchange 2019 / SE RTM keys are not valid for CU1+. Hybrid management servers: run the Hybrid Configuration Wizard afterwards to license the server.'
+                            }
+                            elseif ($upgradeKey -and -not (Test-ProductKeyFormat $upgradeKey)) {
+                                Write-MyError 'LicenseKey has an invalid format (expected five groups separated by hyphens). Aborting before the upgrade.'
+                                exit $ERR_PROBLEMEXCHANGESETUP
+                            }
+                        }
                     }
                     else {
                         Write-MyError 'Existing Exchange server object found in Active Directory, but installation missing - please use Recover switch to recover a server'

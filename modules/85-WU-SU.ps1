@@ -301,43 +301,52 @@
     # FileName must be the .exe installer name; URL must be a direct download link.
     # Update this table whenever Microsoft releases a new Exchange Security Update.
     $ExchangeSUMap = @{
-        # Exchange SE RTM (15.02.2562.017) -> Feb 2026 SU (KB5074992)
-        # No URL: the WU-catalog CAB is not installable via DISM/expand.exe.
-        # Place ExchangeSubscriptionEdition-KB5074992-x64-en.exe (from Microsoft Download Center)
-        # in <InstallPath>\sources\ before running, or apply via Windows Update / WSUS.
+        # Exchange SE CU1 (15.02.2956.004) -> Dec 2026 SU (KB5133456)
+        '15.02.2956.004' = @{
+            KB            = 'KB5133456'
+            FileName      = 'ExchangeSubscriptionEdition-KB5133456-x64-en.exe'
+            URL           = 'https://download.microsoft.com/download/a492c8c1-6950-40a7-a2cc-304d046611c8/ExchangeSubscriptionEdition-KB5133456-x64-en.exe'
+            TargetVersion = '15.02.2956.006'
+        }
+        # Exchange SE RTM (15.02.2562.017) -> Dec 2026 SU (KB5133455)
         '15.02.2562.017' = @{
-            KB            = 'KB5074992'
-            FileName      = 'ExchangeSubscriptionEdition-KB5074992-x64-en.exe'
-            URL           = $null
-            TargetVersion = '15.02.2562.037'
+            KB            = 'KB5133455'
+            FileName      = 'ExchangeSubscriptionEdition-KB5133455-x64-en.exe'
+            URL           = 'https://download.microsoft.com/download/14a7556c-526f-432a-aba1-6defc3f0b63f/ExchangeSubscriptionEdition-KB5133455-x64-en.exe'
+            TargetVersion = '15.02.2562.058'
         }
-        # Exchange 2019 CU15 (15.02.1748.008) -> Jan 2025 SU (KB5049233 SU3 V2)
+        # Exchange 2019/2016: Oct 2025 is the last public SU. Later SUs require ESU enrollment and are
+        # used only when the installer has been placed in <InstallPath>\sources\ (ESU entry).
+        # Exchange 2019 CU15
         '15.02.1748.008' = @{
-            KB            = 'KB5049233'
-            FileName      = 'Exchange2019-KB5049233-x64-en.exe'
-            URL           = 'https://download.microsoft.com/download/8/0/b/80b356e4-f7b1-4e11-9586-d3132a7a2fc3/Exchange2019-KB5049233-x64-en.exe'
-            TargetVersion = '15.02.1748.016'
+            KB            = 'KB5066367'
+            FileName      = 'Exchange2019-KB5066367-x64-en.exe'
+            URL           = 'https://download.microsoft.com/download/5f790845-8c1d-4f04-af5b-3c1c481c0d78/Exchange2019-KB5066367-x64-en.exe'
+            TargetVersion = '15.02.1748.039'
+            ESU           = @{ KB = 'KB5128896'; FileName = 'Exchange2019-KB5128896-x64-en.exe'; URL = $null; TargetVersion = '15.02.1748.055' }
         }
-        # Exchange 2019 CU14 (15.02.1544.004) -> Jan 2025 SU (KB5049233 SU3 V2)
+        # Exchange 2019 CU14
         '15.02.1544.004' = @{
-            KB            = 'KB5049233'
-            FileName      = 'Exchange2019-KB5049233-x64-en.exe'
-            URL           = 'https://download.microsoft.com/download/8/0/b/80b356e4-f7b1-4e11-9586-d3132a7a2fc3/Exchange2019-KB5049233-x64-en.exe'
-            TargetVersion = '15.02.1544.014'
+            KB            = 'KB5066368'
+            FileName      = 'Exchange2019-KB5066368-x64-en.exe'
+            URL           = 'https://download.microsoft.com/download/28fc2bab-6b35-4f7a-93e0-ce8dce4055ab/Exchange2019-KB5066368-x64-en.exe'
+            TargetVersion = '15.02.1544.036'
+            ESU           = @{ KB = 'KB5128897'; FileName = 'Exchange2019-KB5128897-x64-en.exe'; URL = $null; TargetVersion = '15.02.1544.050' }
         }
-        # Exchange 2019 CU13 (15.02.1258.012) -> Jan 2025 SU (KB5049233 SU7 V2)
+        # Exchange 2019 CU13 -> Nov 2024 SU v2 (last SU for CU13)
         '15.02.1258.012' = @{
             KB            = 'KB5049233'
             FileName      = 'Exchange2019-KB5049233-x64-en.exe'
             URL           = 'https://download.microsoft.com/download/4/e/5/4e5cbbcc-5894-457d-88c4-c0b2ff7f208f/Exchange2019-KB5049233-x64-en.exe'
-            TargetVersion = '15.02.1258.032'
+            TargetVersion = '15.02.1258.039'
         }
-        # Exchange 2016 CU23 (15.01.2507.006) -> Jan 2025 SU (KB5049233 SU14 V2)
+        # Exchange 2016 CU23
         '15.01.2507.006' = @{
-            KB            = 'KB5049233'
-            FileName      = 'Exchange2016-KB5049233-x64-en.exe'
-            URL           = 'https://download.microsoft.com/download/0/9/9/0998c26c-8eb6-403a-b97a-ae44c4db5e20/Exchange2016-KB5049233-x64-en.exe'
-            TargetVersion = '15.01.2507.043'
+            KB            = 'KB5066369'
+            FileName      = 'Exchange2016-KB5066369-x64-en.exe'
+            URL           = 'https://download.microsoft.com/download/ee1ff5da-4303-49c5-be20-f1cb3694e9e8/Exchange2016-KB5066369-x64-en.exe'
+            TargetVersion = '15.01.2507.061'
+            ESU           = @{ KB = 'KB5128898'; FileName = 'Exchange2016-KB5128898-x64-en.exe'; URL = $null; TargetVersion = '15.01.2507.077' }
         }
     }
 
@@ -345,10 +354,13 @@
         # Returns SU info hashtable for the currently installed Exchange setup version, or $null if up to date / not applicable.
         $currentBuild = $State['SetupVersion']
         if (-not $currentBuild) { return $null }
-        if ($ExchangeSUMap.ContainsKey($currentBuild)) {
-            return $ExchangeSUMap[$currentBuild]
-        }
-        return $null
+        # Match on the CU (first three parts): CU15 media is documented as both 1748.8 and 1748.10
+        $cuBuild = ([System.Version]$currentBuild).ToString(3)
+        $key     = $ExchangeSUMap.Keys | Where-Object { ([System.Version]$_).ToString(3) -eq $cuBuild } | Select-Object -First 1
+        if (-not $key) { return $null }
+        $su = $ExchangeSUMap[$key]
+        if ($su.ESU -and (Test-Path (Join-Path $State['SourcesPath'] $su.ESU.FileName))) { return $su.ESU }
+        return $su
     }
 
     function Get-InstalledExchangeBuild {
@@ -369,13 +381,15 @@
 
         # Map setup.exe version to HC CU key
         $cuLookup = @{
+            $EXSESETUPEXE_CU1    = 'CU1'
             $EXSESETUPEXE_RTM    = 'RTM'
             $EX2019SETUPEXE_CU15 = 'CU15'
             $EX2019SETUPEXE_CU14 = 'CU14'
             $EX2019SETUPEXE_CU13 = 'CU13'
             $EX2016SETUPEXE_CU23 = 'CU23'
         }
-        $cu = $cuLookup[$State['ExSetupVersion']]
+        $cuBuild = ([System.Version]$State['ExSetupVersion']).ToString(3)
+        $cu = $cuLookup[($cuLookup.Keys | Where-Object { ([System.Version]$_).ToString(3) -eq $cuBuild } | Select-Object -First 1)]
         if (-not $cu) { return $null }
 
         try { $hcContent = Get-Content $hcPath -Raw -ErrorAction Stop }
@@ -383,12 +397,17 @@
 
         # Find the CU block in GetExchangeBuildDictionary:
         #   "RTM"|"CUxx" = (NewCUAndSUObject "base.build" @{ "FebxxSU" = "x.x.x.x" ... })
-        $cuPattern = '"' + [regex]::Escape($cu) + '"\s*=\s*\(NewCUAndSUObject\s+"[\d.]+"\s+@\{([^}]+)\}\)'
-        $cuMatch   = [regex]::Match($hcContent, $cuPattern, [System.Text.RegularExpressions.RegexOptions]::Singleline)
-        if (-not $cuMatch.Success) { return $null }
+        # CU names repeat across Exchange versions ("CU1" exists for 2013/2016/2019/SE), so the
+        # base build must match the setup build as well.
+        $cuPattern = '"' + [regex]::Escape($cu) + '"\s*=\s*\(NewCUAndSUObject\s+"([\d.]+)"\s+@\{([^}]+)\}\)'
+        $setupVer  = [System.Version]$State['ExSetupVersion']
+        $cuMatch   = [regex]::Matches($hcContent, $cuPattern, [System.Text.RegularExpressions.RegexOptions]::Singleline) |
+                     Where-Object { $b = [System.Version]$_.Groups[1].Value; $b.Major -eq $setupVer.Major -and $b.Minor -eq $setupVer.Minor -and $b.Build -eq $setupVer.Build } |
+                     Select-Object -First 1
+        if (-not $cuMatch) { return $null }
 
         # Extract all SU version strings and pick the highest
-        $builds = [regex]::Matches($cuMatch.Groups[1].Value, '"[\w]+"\s*=\s*"(\d+\.\d+\.\d+\.\d+)"') |
+        $builds = [regex]::Matches($cuMatch.Groups[2].Value, '"[\w]+"\s*=\s*"(\d+\.\d+\.\d+\.\d+)"') |
                   ForEach-Object { [System.Version]$_.Groups[1].Value } |
                   Sort-Object -Descending
         if (-not $builds -or $builds.Count -eq 0) { return $null }
@@ -396,6 +415,51 @@
         # Normalise from HC format (15.2.1748.43) to script format (15.02.1748.043)
         $b = $builds[0]
         return '{0}.{1:D2}.{2}.{3:D3}' -f $b.Major, $b.Minor, $b.Build, $b.Revision
+    }
+
+    function Expand-ExchangeSUPatch( [string]$PackagePath, [string]$PatchPath) {
+        # SU .exe packages are .NET wrappers with the actual .msp embedded as a resource.
+        # Returns $true when the patch was extracted and is Microsoft-signed.
+        try {
+            $asm = [System.Reflection.Assembly]::ReflectionOnlyLoadFrom($PackagePath)
+            $res = $asm.GetManifestResourceStream('Microsoft.Exchange.SecurityPatch.ExeGenerator.Resources.ExchangeServer.msp')
+            if (-not $res) { Write-MyVerbose 'SU package contains no embedded MSP'; return $false }
+            try {
+                $out = [System.IO.File]::Create($PatchPath)
+                try { $res.CopyTo($out) } finally { $out.Dispose() }
+            }
+            finally { $res.Dispose() }
+            return (Test-MicrosoftSignature $PatchPath)
+        }
+        catch {
+            Write-MyVerbose ('SU MSP extraction failed: {0}' -f $_.Exception.Message)
+            return $false
+        }
+    }
+
+    function Invoke-ExchangeSUPackage( [string]$FileName) {
+        # Installs the embedded MSP with /norestart so the installer cannot reboot mid-phase.
+        # Falls back to the original package when it has no usable MSP. Returns the exit code.
+        $package = Join-Path $State['SourcesPath'] $FileName
+        if ([IO.Path]::GetExtension($FileName) -eq '.exe') {
+            if (-not (Test-MicrosoftSignature $package)) {
+                Write-MyError ('{0} is not validly signed by Microsoft — not installing. Delete the file and download it again.' -f $FileName)
+                return -1
+            }
+            $mspName = '{0}.msp' -f [IO.Path]::GetFileNameWithoutExtension($FileName)
+            $mspPath = Join-Path $State['SourcesPath'] $mspName
+            try {
+                if (Expand-ExchangeSUPatch $package $mspPath) {
+                    $log = Join-Path $State['InstallPath'] ('{0}_{1}.log' -f [IO.Path]::GetFileNameWithoutExtension($FileName), (Get-Date -Format 'yyyyMMddHHmmss'))
+                    Write-MyVerbose ('Installing extracted MSP, log: {0}' -f $log)
+                    return Invoke-Process $State['SourcesPath'] $mspName @('/passive', '/norestart', '/l*vx', ('"{0}"' -f $log))
+                }
+            }
+            finally { Remove-Item -LiteralPath $mspPath -Force -ErrorAction SilentlyContinue }
+            Write-MyVerbose 'Falling back to the original SU installer'
+        }
+        # The .exe wrapper only accepts /passive or /silent — /norestart is not supported.
+        return Invoke-Process $State['SourcesPath'] $FileName '/passive'
     }
 
     function Install-ExchangeSecurityUpdate {
@@ -493,9 +557,8 @@
                         $State['LastSuccessfulPhase'] = $State['InstallPhase']
                         Save-State $State
                     }
-                    # Exchange SU installers only accept /passive or /silent — /norestart is not supported.
                     # Exit code 3010 = success + reboot required; handled below.
-                    $rc = Invoke-Process -FilePath $State['SourcesPath'] -FileName $su.FileName -ArgumentList '/passive'
+                    $rc = Invoke-ExchangeSUPackage $su.FileName
                     if ($rc -eq 0 -or $rc -eq 3010) {
                         Write-MyStep -Label 'Exchange SU' -Value ('{0} installed successfully' -f $su.KB) -Status OK
                         # Persist a per-KB installed flag immediately so phase-5 re-entry after

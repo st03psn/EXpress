@@ -4,7 +4,7 @@
     post-configuration, documentation, and day-2 standalone modes.
 
     Script file: EXpress.ps1
-    Version:     1.3.3
+    Version:     1.4.0
     Maintainer:  st03psn
 
     Original author: Michel de Rooij (michel@eightwone.com).
@@ -49,7 +49,7 @@
       0 Preflight checks + HTML preflight report
       1 Windows features, optional Windows Updates, export source-server config
       2 .NET 4.8/4.8.1, hotfixes, VC++ 2012/2013, URL Rewrite
-      3 UCMA, PrepareAD / PrepareSchema, optional AD-replication wait
+      3 UCMA (before SE CU1), PrepareAD / PrepareSchema, optional AD-replication wait
       4 Exchange setup (SetupAssist on failure), transport → Manual
       5 Security hardening, performance tuning, certificate import,
         Exchange SU, virtual-directory URLs
@@ -76,7 +76,7 @@
       Exchange 2016 CU23         — Windows Server 2016
       Exchange 2019 CU10–CU14    — Windows Server 2019 / 2022
       Exchange 2019 CU15+        — Windows Server 2025
-      Exchange SE RTM            — Windows Server 2022 / 2025
+      Exchange SE RTM / CU1      — Windows Server 2019 / 2022 / 2025
 
     Autopilot mode requires an account with elevated administrator
     privileges. When EXpress prepares AD, the account additionally needs
@@ -89,6 +89,10 @@
 
     ── EXpress (st03psn, 2026—) — newest first ──────────────────────────────────
 
+    1.4.0   Exchange SE CU1 (15.02.2956.004): VC++ v14 instead of VC++ 2012/2013, no UCMA,
+            product key on upgrade, current SUs installed as MSP without forced reboot; opt-in
+            SmtpTLS13, BlockOldEAS, RemoveObsoletePrereqs; Defender exclusions per Microsoft list. In-place
+            upgrade now runs setup when the media is newer than the installed build.
     1.3.3   Get-TransportAgent enum values corrected: 'TransportService'→'Hub', 'Frontend-
             Transport'→'FrontEnd' (Word doc transport-agent table); preflight null guard on
             serialNumber[0] for Exchange 2016 coexistence check (SE RTM path).
@@ -705,7 +709,8 @@
     Exchange Server product key (format: XXXXX-XXXXX-XXXXX-XXXXX-XXXXX).
     Activates Standard or Enterprise edition at the end of Phase 6, before
     the installation report is generated. Omit to run as Trial (180-day
-    evaluation). In Copilot mode the key can also be entered interactively
+    evaluation). When upgrading to Exchange SE CU1+, the key is passed to setup;
+    Exchange 2019 / SE RTM keys are not valid there. In Copilot mode the key can also be entered interactively
     with a 5-minute auto-skip prompt. Can also be set via ConfigFile:
     LicenseKey = 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX'.
 

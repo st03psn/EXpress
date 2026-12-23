@@ -587,7 +587,10 @@
         $RegKey = 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics'
         $RegName = 'EnableEccCertificateSupport'
 
-        if ( -not( Get-ItemProperty -Path $RegKey -Name $RegName -ErrorAction SilentlyContinue)) {
+        if (Test-SetupIsSECU1) {
+            Write-MyVerbose 'ECC certificates are enabled by default in Exchange SE CU1+ — registry value not required'
+        }
+        elseif ( -not( Get-ItemProperty -Path $RegKey -Name $RegName -ErrorAction SilentlyContinue)) {
             Write-MyVerbose ('Setting {0}\{1} to 1' -f $RegKey, $RegName)
             New-ItemProperty -Path $RegKey -Name $RegName -Value 1 -Type String -Force -ErrorAction SilentlyContinue | Out-Null
         }
@@ -637,6 +640,82 @@
             New-SettingOverride -Name "EnableAMSIBodyScan" -Component Cafe -Section AmsiRequestBodyScanning -Parameters $ConfigParam -Reason "Enabling AMSI body Scan" | Out-Null
             Get-ExchangeDiagnosticInfo -Process Microsoft.Exchange.Directory.TopologyService -Component VariantConfiguration -Argument Refresh | Out-Null
             $script:p5NeedsIisRestart = $true
+        }
+    }
+
+    function Enable-EASVersionBlock {
+        # https://learn.microsoft.com/en-us/exchange/clients/exchange-activesync/activesync-mailbox-access#block-eas-access-based-on-client-version
+        # Organization-wide: blocks every ActiveSync protocol version older than 16.1 (SE CU1+ only).
+        if ($State['InstallEdge']) { return }
+        if (-not (Test-SetupIsSECU1)) { Write-MyVerbose 'EAS version block requires Exchange SE CU1+ — skipped'; return }
+        $section = 'BlockOldProtocolVersionsForEnterprise'
+        try {
+            $existing = Get-SettingOverride -ErrorAction Stop | Where-Object { $_.SectionName -eq $section }
+            if ($existing) {
+                Write-MyStep -Label 'EAS version block' -Value 'override already present (unchanged)' -Status OK
+                return
+            }
+            New-SettingOverride -Name 'BlockOldEASProtocolVersions' -Component ActiveSync -Section $section -Parameters @('Enabled=true', 'BlockedbyProtocolVersionsForEnterprise=20,21,25,120,121,140,141,160') -Reason 'Block EAS protocol versions older than 16.1' -ErrorAction Stop | Out-Null
+            Register-ExecutedCommand -Category 'Hardening' -Command 'New-SettingOverride -Name BlockOldEASProtocolVersions -Component ActiveSync -Section BlockOldProtocolVersionsForEnterprise -Parameters @("Enabled=true","BlockedbyProtocolVersionsForEnterprise=20,21,25,120,121,140,141,160") -Reason "Block EAS protocol versions older than 16.1"'
+            Get-ExchangeDiagnosticInfo -Process Microsoft.Exchange.Directory.TopologyService -Component VariantConfiguration -Argument Refresh | Out-Null
+            $script:p5NeedsIisRestart = $true
+            Write-MyStep -Label 'EAS version block' -Value 'EAS older than 16.1 blocked (org-wide)' -Status OK
+        }
+        catch {
+            Write-MyWarning ('Could not configure EAS version block: {0}' -f $_.Exception.Message)
+        }
+    }
+
+    function ConvertTo-ExchangeBuild( $AdminDisplayVersion) {
+        # 'Version 15.2 (Build 2956.4)' -> [version]15.2.2956.4. Parses the string form because
+        # ServerVersion objects arrive deserialized over implicit remoting.
+        if ([string]$AdminDisplayVersion -match '(\d+)\.(\d+)\s*\(Build\s+(\d+)\.(\d+)\)') {
+            return [System.Version]('{0}.{1}.{2}.{3}' -f $Matches[1], $Matches[2], $Matches[3], $Matches[4])
+        }
+        return $null
+    }
+
+    function Enable-SmtpTLS13 {
+        # https://learn.microsoft.com/en-us/exchange/plan-and-deploy/post-installation-tasks/security-best-practices/exchange-tls-configuration
+        # SE CU1+: inbound SMTP TLS 1.3 on Mailbox servers is on by default. Outbound requires routing the
+        # Send Connector through the Front End Transport service; Edge requires a registry value.
+        if (-not (Test-SetupIsSECU1) -or -not $State['EnableTLS13'] -or [System.Version]$FullOSVersion -lt [System.Version]$WS2022_PREFULL) {
+            Write-MyVerbose 'SMTP TLS 1.3 requires Exchange SE CU1+, Windows Server 2022+ and EnableTLS13 — skipped'
+            return
+        }
+        try {
+            if ($State['InstallEdge']) {
+                $regKey  = 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics'
+                $regName = 'Tls13AdditionalProcesses'
+                $current = (Get-ItemProperty -Path $regKey -Name $regName -ErrorAction SilentlyContinue).$regName
+                if ($current -and $current -ne 'EdgeTransport') {
+                    Write-MyWarning ('{0} already set to "{1}" — left unchanged, add EdgeTransport manually' -f $regName, $current)
+                    return
+                }
+                Set-RegistryValue -Path $regKey -Name $regName -Value 'EdgeTransport' -PropertyType String
+                Register-ExecutedCommand -Category 'Hardening' -Command ("New-ItemProperty '$regKey' -Name $regName -Value EdgeTransport -Type String")
+                Write-MyStep -Label 'SMTP TLS 1.3 (Edge)' -Value 'enabled' -Status OK
+                return
+            }
+            foreach ($sc in @(Get-SendConnector -ErrorAction Stop)) {
+                $sources = @($sc.SourceTransportServers | ForEach-Object { if ($_.Name) { $_.Name } else { [string]$_ } })
+                if ($sources -notcontains $env:COMPUTERNAME -or $sc.FrontendProxyEnabled) { continue }
+                # Older source servers would only gain the proxy hop, not TLS 1.3 — leave shared connectors alone.
+                $older = @($sources | Where-Object {
+                    $build = ConvertTo-ExchangeBuild (Get-ExchangeServer -Identity $_ -ErrorAction Stop).AdminDisplayVersion
+                    -not $build -or $build -lt [System.Version]$EXSESETUPEXE_CU1
+                })
+                if ($older.Count -gt 0) {
+                    Write-MyWarning ('Send connector "{0}": SMTP TLS 1.3 skipped — source server(s) older than SE CU1: {1}' -f $sc.Name, ($older -join ', '))
+                    continue
+                }
+                Set-SendConnector -Identity $sc.Identity -FrontendProxyEnabled $true -ErrorAction Stop
+                Register-ExecutedCommand -Category 'SendConnector' -Command ("Set-SendConnector -Identity '$($sc.Identity)' -FrontendProxyEnabled `$true")
+                Write-MyStep -Label 'SMTP TLS 1.3 (outbound)' -Value ('enabled: {0}' -f $sc.Name) -Status OK
+            }
+        }
+        catch {
+            Write-MyWarning ('Could not configure SMTP TLS 1.3: {0}' -f $_.Exception.Message)
         }
     }
 
@@ -891,91 +970,95 @@
 
     }
 
-    function Enable-WindowsDefenderExclusions {
-
-        if ( Get-Command -Name Add-MpPreference -ErrorAction SilentlyContinue) {
-            $SystemRoot = $Env:SystemRoot
-            $SystemDrive = $Env:SystemDrive
-
-            Write-MyStep -Label 'Defender exclusions' -Value 'folders configured' -Status OK
-            if ( $State['TargetPath']) {
-                $InstallFolder = $State['TargetPath']
-            }
-            else {
-                # TargetPath not specified, using default location
-                $InstallFolder = 'C:\Program Files\Microsoft\Exchange Server\V15'
-            }
-
-            $Locations = @(
-                "$SystemRoot|Cluster",
-                "$InstallFolder|ClientAccess\OAB,FIP-FS,GroupMetrics,Logging,Mailbox",
-                "$InstallFolder\TransportRoles\Data|IpFilter,Queue,SenderReputation,Temp",
-                "$InstallFolder\TransportRoles|Logs,Pickup,Replay",
-                "$InstallFolder\UnifiedMessaging|Grammars,Prompts,Temp,VoiceMail",
-                "$InstallFolder|Working\OleConverter",
-                "$SystemDrive\InetPub\Temp|IIS Temporary Compressed Files",
-                "$SystemDrive|Temp\OICE_*"
-            )
-
-            foreach ( $Location in $Locations) {
-                $Parts = $Location -split '\|'
-                $Items = $Parts[1] -split ','
-                foreach ( $Item in $Items) {
-                    $ExcludeLocation = Join-Path -Path $Parts[0] -ChildPath $Item
-                    Write-MyVerbose "WindowsDefender: Excluding location $ExcludeLocation"
-                    try {
-                        Add-MpPreference -ExclusionPath $ExcludeLocation -ErrorAction SilentlyContinue
-                    }
-                    catch {
-                        Write-MyWarning $_.Exception.Message
-                    }
-                }
-            }
-
-            Write-MyStep -Label 'Defender exclusions' -Value 'NodeRunner process added' -Status OK
-            $Processes = @(
-                "$InstallFolder\Bin|ComplianceAuditService.exe,Microsoft.Exchange.Directory.TopologyService.exe,Microsoft.Exchange.EdgeSyncSvc.exe,Microsoft.Exchange.Notifications.Broker.exe,Microsoft.Exchange.ProtectedServiceHost.exe,Microsoft.Exchange.RPCClientAccess.Service.exe,Microsoft.Exchange.Search.Service.exe,Microsoft.Exchange.Store.Service.exe,Microsoft.Exchange.Store.Worker.exe,MSExchangeCompliance.exe,MSExchangeDagMgmt.exe,MSExchangeDelivery.exe,MSExchangeFrontendTransport.exe,MSExchangeMailboxAssistants.exe,MSExchangeMailboxReplication.exe,MSExchangeRepl.exe,MSExchangeSubmission.exe,MSExchangeThrottling.exe,OleConverter.exe,UmService.exe,UmWorkerProcess.exe,wsbexchange.exe,EdgeTransport.exe,Microsoft.Exchange.AntispamUpdateSvc.exe,Microsoft.Exchange.Diagnostics.Service.exe,Microsoft.Exchange.Servicehost.exe,MSExchangeHMHost.exe,MSExchangeHMWorker.exe,MSExchangeTransport.exe,MSExchangeTransportLogSearch.exe",
-                "$InstallFolder\FIP-FS\Bin|fms.exe,ScanEngineTest.exe,ScanningProcess.exe,UpdateService.exe",
-                "$InstallFolder|Bin\Search\Ceres|HostController\HostControllerService.exe,Runtime\1.0\Noderunner.exe,ParserServer\ParserServer.exe",
-                "$InstallFolder|FrontEnd\PopImap|Microsoft.Exchange.Imap4.exe,Microsoft.Exchange.Pop3.exe",
-                "$InstallFolder|ClientAccess\PopImap\Microsoft.Exchange.Imap4service.exe,Microsoft.Exchange.Pop3service.exe",
-                "$InstallFolder|FrontEnd\CallRouter|Microsoft.Exchange.UM.CallRouter.exe",
-                "$InstallFolder|TransportRoles\agents\Hygiene\Microsoft.Exchange.ContentFilter.Wrapper.exe"
-            )
-
-            foreach ( $Process in $Processes) {
-                $Parts = $Process -split '\|'
-                $Items = $Parts[1] -split ','
-                foreach ( $Item in $Items) {
-                    $ExcludeProcess = Join-Path -Path $Parts[0] -ChildPath $Item
-                    Write-MyVerbose "WindowsDefender: Excluding process $ExcludeProcess"
-                    try {
-                        Add-MpPreference -ExclusionProcess $ExcludeProcess -ErrorAction SilentlyContinue
-                    }
-                    catch {
-                        Write-MyWarning $_.Exception.Message
-                    }
-                }
-            }
-
-            $Extensions = 'dsc', 'txt', 'cfg', 'grxml', 'lzx', 'config', 'chk', 'edb', 'jfm', 'jrs', 'log', 'que'
-            foreach ( $Extension in $Extensions) {
-                $ExcludeExtension = '.{0}' -f $Extension
-                Write-MyVerbose "WindowsDefender: Excluding extension $ExcludeExtension"
-                try {
-                    Add-MpPreference -ExclusionExtension $ExcludeExtension -ErrorAction SilentlyContinue
-                }
-                catch {
-                    Write-MyWarning $_.Exception.Message
-                }
-            }
-            Register-ExecutedCommand -Category 'Hardening' -Command ("Add-MpPreference -ExclusionPath '{0}\Mailbox','{0}\Logging','{0}\FIP-FS',...  # see chapter 8.5 for complete path list" -f $InstallFolder)
-            Register-ExecutedCommand -Category 'Hardening' -Command ("Add-MpPreference -ExclusionProcess '{0}\Bin\MSExchangeDelivery.exe','{0}\Bin\MSExchangeTransport.exe',...  # see chapter 8.5 for complete process list" -f $InstallFolder)
-            Register-ExecutedCommand -Category 'Hardening' -Command 'Add-MpPreference -ExclusionExtension .edb,.jrs,.jfm,.chk,.log,.que,.cfg,.grxml,.lzx,.config,.dsc,.txt'
+    function Get-DefenderExclusionList( [string]$InstallFolder, [bool]$Edge, [bool]$Ex2016) {
+        # Source: https://learn.microsoft.com/en-us/exchange/antispam-and-antimalware/windows-antivirus-software
+        # w3wp.exe is deliberately absent: Microsoft does not list it, and excluding it would hide web shells.
+        $paths = @('TransportRoles\Data\Queue', 'TransportRoles\Data\SenderReputation', 'TransportRoles\Data\Temp',
+            'TransportRoles\Logs', 'TransportRoles\Pickup', 'TransportRoles\Replay', 'Working\OleConverter')
+        $procs = @('Bin\EdgeTransport.exe', 'Bin\Microsoft.Exchange.AntispamUpdateSvc.exe',
+            'TransportRoles\agents\Hygiene\Microsoft.Exchange.ContentFilter.Wrapper.exe',
+            'Bin\Microsoft.Exchange.Diagnostics.Service.exe', 'Bin\Microsoft.Exchange.ProtectedServiceHost.exe',
+            'Bin\Microsoft.Exchange.Servicehost.exe', 'Bin\MSExchangeHMHost.exe', 'Bin\MSExchangeHMWorker.exe',
+            'Bin\MSExchangeTransport.exe', 'Bin\MSExchangeTransportLogSearch.exe')
+        $exts = @('.config', '.chk', '.edb', '.jfm', '.jrs', '.jsl', '.log', '.que')
+        $absPaths = @(); $absProcs = @()
+        if ($Edge) {
+            $paths += 'TransportRoles\Data\Adam', 'TransportRoles\Data\IpFilter'
+            $procs += 'Bin\Microsoft.Exchange.EdgeCredentialSvc.exe'
+            $absProcs += "$env:SystemRoot\System32\Dsamain.exe"
         }
         else {
-            Write-MyVerbose 'Windows Defender not installed'
+            $paths += 'ClientAccess\OAB', 'FIP-FS', 'GroupMetrics', 'Logging', 'Mailbox'
+            $absPaths += "$env:SystemRoot\Cluster", "$env:SystemDrive\inetpub\temp\IIS Temporary Compressed Files", "$env:SystemRoot\Temp\OICE_*"
+            $procs += @('ComplianceAuditService', 'Microsoft.Exchange.Directory.TopologyService', 'Microsoft.Exchange.EdgeSyncSvc',
+                'Microsoft.Exchange.Notifications.Broker', 'Microsoft.Exchange.RPCClientAccess.Service', 'Microsoft.Exchange.Search.Service',
+                'Microsoft.Exchange.Store.Service', 'Microsoft.Exchange.Store.Worker', 'MSExchangeCompliance', 'MSExchangeDagMgmt',
+                'MSExchangeDelivery', 'MSExchangeFrontendTransport', 'MSExchangeMailboxAssistants', 'MSExchangeMailboxReplication',
+                'MSExchangeRepl', 'MSExchangeSubmission', 'MSExchangeThrottling', 'OleConverter', 'wsbexchange') | ForEach-Object { "Bin\$_.exe" }
+            $procs += @('fms', 'ScanEngineTest', 'ScanningProcess', 'UpdateService') | ForEach-Object { "FIP-FS\Bin\$_.exe" }
+            $procs += 'Bin\Search\Ceres\HostController\HostControllerService.exe', 'Bin\Search\Ceres\Runtime\1.0\Noderunner.exe',
+                'Bin\Search\Ceres\ParserServer\ParserServer.exe', 'FrontEnd\PopImap\Microsoft.Exchange.Imap4.exe',
+                'FrontEnd\PopImap\Microsoft.Exchange.Pop3.exe', 'ClientAccess\PopImap\Microsoft.Exchange.Imap4service.exe',
+                'ClientAccess\PopImap\Microsoft.Exchange.Pop3service.exe'
+            $absProcs += "$env:SystemRoot\System32\inetsrv\inetinfo.exe"
+            $exts += '.dsc', '.txt', '.lzx'
+            if ($Ex2016) {
+                $paths += 'UnifiedMessaging\Grammars', 'UnifiedMessaging\Prompts', 'UnifiedMessaging\Temp', 'UnifiedMessaging\Voicemail'
+                $procs += 'FrontEnd\CallRouter\Microsoft.Exchange.UM.CallRouter.exe', 'Bin\UmService.exe', 'Bin\UmWorkerProcess.exe'
+                $exts  += '.cfg', '.grxml'
+            }
         }
+        return @{
+            Paths      = @($paths | ForEach-Object { Join-Path $InstallFolder $_ }) + $absPaths
+            Processes  = @($procs | ForEach-Object { Join-Path $InstallFolder $_ }) + $absProcs
+            Extensions = $exts
+        }
+    }
+
+    function Enable-WindowsDefenderExclusions {
+        # Requires EMS for the database paths; everything else works without it.
+        if (-not (Get-Command -Name Add-MpPreference -ErrorAction SilentlyContinue)) {
+            Write-MyVerbose 'Windows Defender not installed'
+            return
+        }
+        $InstallFolder = (Get-ItemProperty -Path $EXCHANGEINSTALLKEY -Name MsiInstallPath -ErrorAction SilentlyContinue).MsiInstallPath
+        if (-not $InstallFolder) { $InstallFolder = $State['TargetPath'] }
+        if (-not $InstallFolder) { $InstallFolder = 'C:\Program Files\Microsoft\Exchange Server\V15' }
+        $InstallFolder = $InstallFolder.TrimEnd('\')
+
+        $list = Get-DefenderExclusionList -InstallFolder $InstallFolder -Edge ([bool]$State['InstallEdge']) -Ex2016 ($State['MajorSetupVersion'] -eq $EX2016_MAJOR)
+
+        # Databases and logs outside the install folder (custom MDBDBPath/MDBLogPath, further databases)
+        if (-not $State['InstallEdge']) {
+            try {
+                foreach ($db in @(Get-MailboxDatabase -Server $env:COMPUTERNAME -ErrorAction Stop)) {
+                    $edb    = [string]$db.EdbFilePath
+                    $folder = Split-Path -Path $edb -Parent
+                    # Never exclude a whole volume when the database sits in a drive root
+                    if ($folder -match '^[A-Za-z]:\\?$') { $folder = $edb }
+                    $list.Paths += $folder
+                    if ([string]$db.LogFolderPath -notmatch '^[A-Za-z]:\\?$') { $list.Paths += [string]$db.LogFolderPath }
+                }
+            }
+            catch { Write-MyWarning ('Defender exclusions: could not read database paths: {0}' -f $_.Exception.Message) }
+        }
+        $list.Paths = @($list.Paths | Where-Object { $_ } | Sort-Object -Unique)
+
+        $failed = 0
+        foreach ($set in @(@{ P = 'ExclusionPath'; V = $list.Paths }, @{ P = 'ExclusionProcess'; V = $list.Processes }, @{ P = 'ExclusionExtension'; V = $list.Extensions })) {
+            foreach ($value in $set.V) {
+                Write-MyVerbose ('WindowsDefender: {0} {1}' -f $set.P, $value)
+                $mpArgs = @{ $set.P = $value }
+                try { Add-MpPreference @mpArgs -ErrorAction Stop }
+                catch { $failed++; Write-MyVerbose ('WindowsDefender: {0}' -f $_.Exception.Message) }
+            }
+        }
+        if ($failed) { Write-MyWarning ('Defender exclusions: {0} entries could not be set (managed by policy?)' -f $failed) }
+        else { Write-MyStep -Label 'Defender exclusions' -Value ('{0} paths, {1} processes, {2} extensions' -f $list.Paths.Count, $list.Processes.Count, $list.Extensions.Count) -Status OK }
+
+        Register-ExecutedCommand -Category 'Hardening' -Command ("Add-MpPreference -ExclusionPath '{0}\TransportRoles\Logs','{0}\TransportRoles\Data\Queue',...  # see chapter 8.5 for complete path list" -f $InstallFolder)
+        Register-ExecutedCommand -Category 'Hardening' -Command ("Add-MpPreference -ExclusionProcess '{0}\Bin\EdgeTransport.exe','{0}\Bin\MSExchangeTransport.exe',...  # see chapter 8.5 for complete process list" -f $InstallFolder)
+        Register-ExecutedCommand -Category 'Hardening' -Command ('Add-MpPreference -ExclusionExtension {0}' -f ($list.Extensions -join ','))
     }
 
     function Disable-DefenderTamperProtection {
@@ -1170,7 +1253,8 @@
         # VC++ 2013 (12.0) and older standalone redistributables do not write to
         # the VisualStudio\{ver}\VC\Runtimes path — they only register here.
         if (-not $presence) {
-            $yearMap = @{ '10.0' = '2010'; '11.0' = '2012'; '12.0' = '2013'; '14.0' = '2015' }
+            # 14.0 is intentionally absent: v14 always writes the x64 Runtimes key, and a name match could hit x86.
+            $yearMap = @{ '10.0' = '2010'; '11.0' = '2012'; '12.0' = '2013' }
             $yearStr  = $yearMap[$version]
             if ($yearStr) {
                 foreach ($hive in @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
@@ -1218,6 +1302,20 @@
             Write-MyVerbose ('Could not find Visual C++ v{0} Runtime installed' -f $version)
         }
         return $presence
+    }
+
+    function Install-VCRuntime14 {
+        # Visual C++ v14 x64: required by Exchange SE CU1+ (replaces VC++ 2012/2013)
+        if (Get-VCRuntime -version '14.0') {
+            Write-MyStep -Label 'Visual C++ v14 Runtime' -Value 'already installed' -Status OK
+            return
+        }
+        Install-MyPackage "" "Visual C++ v14 Redistributable" "vc_redist.x64.exe" "https://aka.ms/vc14/vc_redist.x64.exe" ("/install", "/quiet", "/norestart")
+        if (-not (Get-VCRuntime -version '14.0')) {
+            Write-MyError 'Visual C++ v14 Redistributable installation could not be verified — Exchange Setup will fail. Check the installer manually.'
+            exit $ERR_PROBLEMPACKAGESETUP
+        }
+        Write-MyStep -Label 'Visual C++ v14 Runtime' -Value 'installed' -Status OK
     }
 
     function Start-DisableMSExchangeAutodiscoverAppPoolJob {
