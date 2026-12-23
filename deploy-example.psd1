@@ -106,6 +106,7 @@
         NoCBC               = $false   # Disable CBC ciphers (BREAKS Outlook Anywhere — keep $false)
         EnableAMSI          = $true    # Enable AMSI integration for Exchange transport (Defender script scanning)
         EnableTLS12         = $true    # Force TLS 1.2 + .NET StrongCrypto; disables TLS 1.0/1.1
+        SmtpTLS13           = $false   # SE CU1+: outbound SMTP TLS 1.3 via Front End proxy (org-wide Send Connector change)
         EnableTLS13         = $true    # Enable TLS 1.3 on WS2022+ (silently ignored on older OS)
         # DoNotEnableEP     = $false   # Opt-out of Extended Protection (NOT recommended; default enables EP)
 
@@ -161,6 +162,8 @@
         # ModernAuth          = $true   # OAuth/Modern Authentication org-wide (Set-OrganizationConfig)
         # OWASessionTimeout6h = $true   # OWA private-computer session timeout 6h (org-wide OAuth)
         # DisableTelemetry    = $true   # CustomerFeedbackEnabled=$false (org-wide)
+        # RemoveObsoletePrereqs = $false  # SE CU1+: uninstall UCMA 4.0 and VC++ 2012/2013 x64 after the upgrade
+        # BlockOldEAS         = $false   # SE CU1+: org-wide block of ActiveSync versions below 16.1
         # MapiHttp            = $true   # MAPI/HTTP enabled at org level (default for SE; legacy CUs)
         # MaxMessageSize150MB = $true   # Bump MaxSend/MaxReceive/Connector limits to 150MB (org-wide)
         # MessageExpiration7d = $true   # Transport message expiration 7 days (org-wide)
@@ -301,6 +304,7 @@
     # Exchange Server Standard or Enterprise product key.
     # Format: XXXXX-XXXXX-XXXXX-XXXXX-XXXXX (25 characters, uppercase letters and digits).
     # Activated at the end of Phase 6, before the installation report is generated.
+    # Upgrade to Exchange SE CU1+: a new SE key is required and passed to setup.
     # Leave commented out to run as Trial (180-day evaluation). The key can also be
     # entered interactively in Copilot mode (5-minute auto-skip prompt), or passed
     # via -LicenseKey on the command line.

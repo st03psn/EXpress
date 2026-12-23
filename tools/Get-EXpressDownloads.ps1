@@ -6,10 +6,11 @@
 
 .DESCRIPTION
     Downloads every file that EXpress would otherwise fetch on-demand during installation:
-      - VC++ 2012 and 2013 Redistributable
+      - VC++ v14 Redistributable (Exchange SE CU1+)
+      - VC++ 2012 and 2013 Redistributable (Exchange 2016 / 2019 / SE RTM)
       - URL Rewrite Module 2.1
       - Microsoft .NET Framework 4.8 and 4.8.1
-      - UCMA 4.0 Runtime
+      - UCMA 4.0 Runtime (not used by Exchange SE CU1+)
       - CSS-Exchange tools: HealthChecker, EOMT, SetupAssist, SetupLogReviewer,
         ExchangeExtendedProtection, MonitorExchangeAuthCertificate, Add-PermissionForEMT
 
@@ -85,6 +86,11 @@ Write-Host "`nEXpress pre-staging downloads → $OutputPath`n" -ForegroundColor 
 # Prerequisites
 # ---------------------------------------------------------------------------
 Write-Host "Prerequisites" -ForegroundColor Yellow
+
+Get-Prerequisite `
+    -Label    'Visual C++ v14 Redistributable (x64, Exchange SE CU1+)' `
+    -Url      'https://aka.ms/vc14/vc_redist.x64.exe' `
+    -FileName 'vc_redist.x64.exe'
 
 Get-Prerequisite `
     -Label    'Visual C++ 2012 Redistributable (x64)' `

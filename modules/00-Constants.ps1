@@ -1,5 +1,5 @@
 ﻿
-    $ScriptVersion = '1.3.3'
+    $ScriptVersion = '1.4.0'
 
     $ERR_OK = 0
     $ERR_PROBLEMADPREPARE = 1001
@@ -74,6 +74,10 @@
     $EX2019SETUPEXE_CU14 = '15.02.1544.004'
     $EX2019SETUPEXE_CU15 = '15.02.1748.008'
     $EXSESETUPEXE_RTM = '15.02.2562.017'
+    $EXSESETUPEXE_CU1 = '15.02.2956.004'
+
+    # Documented placeholder key: continues an upgrade to SE CU1+ in 180-day evaluation mode
+    $EXSE_EVALUATION_KEY = '0000-0000-0000-0000-0000'
 
     # Supported Operating Systems
     $WS2016_MAJOR = '10.0'

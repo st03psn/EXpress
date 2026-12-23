@@ -515,7 +515,7 @@
                 }
                 '.MSP' {
                     $ArgumentList += @( '/update')
-                    $ArgumentList += @( $FullName)
+                    $ArgumentList += @( ('"{0}"' -f $FullName))
                     $Cmd = 'MSIEXEC.EXE'
                 }
                 '.CAB' {
@@ -559,7 +559,9 @@
                     $Cmd = $FullName
                 }
             }
-            Write-MyVerbose "Executing $Cmd $($ArgumentList -Join ' ')"
+            # Never log product keys (setup.exe /ProductKey:...)
+            $logArgs = ($ArgumentList -Join ' ') -replace '(?i)(/ProductKey:)\S+', '$1<redacted>'
+            Write-MyVerbose "Executing $Cmd $logArgs"
             $rval = ( Start-Process -FilePath $Cmd -ArgumentList $ArgumentList -NoNewWindow -PassThru -Wait).Exitcode
             Write-MyVerbose "Process exited with code $rval"
             if ($mspTempDir) { Remove-Item -Path $mspTempDir -Recurse -Force -ErrorAction SilentlyContinue }

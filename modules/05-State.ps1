@@ -59,6 +59,7 @@
             $EX2019SETUPEXE_CU14 = 'Exchange Server 2019 CU14'
             $EX2019SETUPEXE_CU15 = 'Exchange Server 2019 CU15'
             $EXSESETUPEXE_RTM    = 'Exchange Server SE RTM'
+            $EXSESETUPEXE_CU1    = 'Exchange Server SE CU1'
         }
         # Direct lookup first (exact CU build match)
         if ($Versions.ContainsKey($FileVersion)) {

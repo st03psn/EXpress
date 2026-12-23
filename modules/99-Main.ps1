@@ -706,13 +706,13 @@
         if (-not $State['LicenseKey']) {
             if ($LicenseKey) {
                 # Provided via cmdline or config file
-                $State['LicenseKey'] = $LicenseKey
+                $State['LicenseKey'] = Protect-LicenseKey $LicenseKey
                 Write-MyStep -Label 'License key' -Value 'provided (will activate in Phase 6)' -Status OK
             }
             elseif (-not [bool]$Autopilot -and -not [bool]$InstallEdge -and
                     -not [bool]$InstallManagementTools -and -not [bool]$InstallRecipientManagement) {
                 # Copilot interactive mode: offer the prompt with 5-minute auto-skip
-                $State['LicenseKey'] = Invoke-LicenseKeyPrompt
+                $State['LicenseKey'] = Protect-LicenseKey (Invoke-LicenseKeyPrompt)
             }
             else {
                 $State['LicenseKey'] = $null
@@ -1035,20 +1035,27 @@
                         }
                     }
 
-                    if (Get-VCRuntime -version '11.0') {
-                        Write-MyStep -Label 'Visual C++ 2012 Runtime' -Value 'already installed' -Status OK
+                    if (Test-SetupIsSECU1) {
+                        Write-MyVerbose 'Exchange SE CU1+: Visual C++ v14 replaces VC++ 2012/2013 — will be checked in Phase 2'
                         $State["VCRedist2012"] = $False
-                    } else {
-                        Write-MyVerbose 'Visual C++ 2012 Runtime not detected — will install in Phase 2'
-                        $State["VCRedist2012"] = $True
-                    }
-
-                    if (Get-VCRuntime -version '12.0' -MinBuild '12.0.40664') {
-                        Write-MyStep -Label 'Visual C++ 2013 Runtime' -Value 'already installed' -Status OK
                         $State["VCRedist2013"] = $False
-                    } else {
-                        Write-MyVerbose 'Visual C++ 2013 Runtime not detected or outdated — will install in Phase 2'
-                        $State["VCRedist2013"] = $True
+                    }
+                    else {
+                        if (Get-VCRuntime -version '11.0') {
+                            Write-MyStep -Label 'Visual C++ 2012 Runtime' -Value 'already installed' -Status OK
+                            $State["VCRedist2012"] = $False
+                        } else {
+                            Write-MyVerbose 'Visual C++ 2012 Runtime not detected — will install in Phase 2'
+                            $State["VCRedist2012"] = $True
+                        }
+
+                        if (Get-VCRuntime -version '12.0' -MinBuild '12.0.40664') {
+                            Write-MyStep -Label 'Visual C++ 2013 Runtime' -Value 'already installed' -Status OK
+                            $State["VCRedist2013"] = $False
+                        } else {
+                            Write-MyVerbose 'Visual C++ 2013 Runtime not detected or outdated — will install in Phase 2'
+                            $State["VCRedist2013"] = $True
+                        }
                     }
 
                 }
@@ -1119,7 +1126,9 @@
 
                 # Check if need to install VC++ Runtimes
                 Write-PhaseProgress -Activity 'Exchange Installation' -Status 'Phase 2 of 6: Visual C++ Runtimes' -PercentComplete 50
-                # VC++ 2012 (v11.0): required for Exchange 2016 CU23, Exchange 2019, SE and Edge Transport role (flagged by HealthChecker)
+                if (Test-SetupIsSECU1) { Install-VCRuntime14 }
+
+                # VC++ 2012 (v11.0): required for Exchange 2016 CU23, Exchange 2019, SE RTM and Edge Transport role (flagged by HealthChecker)
                 if ( -not (Get-VCRuntime -version '11.0') ) {
                     if ($State["VCRedist2012"]) {
                         Install-MyPackage "" "Visual C++ 2012 Redistributable" "vcredist_x64_2012.exe" "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe" ("/install", "/quiet", "/norestart")
@@ -1133,7 +1142,7 @@
                     Write-MyStep -Label 'Visual C++ 2012 Runtime' -Value 'already installed' -Status OK
                 }
 
-                # VC++ 2013 (v12.0): required for Exchange 2016 CU23, 2019 and SE; minimum 12.0.40664 (KB4538461)
+                # VC++ 2013 (v12.0): required for Exchange 2016 CU23, 2019 and SE RTM; minimum 12.0.40664 (KB4538461)
                 if ( -not (Get-VCRuntime -version '12.0' -MinBuild '12.0.40664') ) {
                     if ($State["VCRedist2013"]) {
                         # VC++ 2013 x64 12.0.40664.0 — High-DPI aware build (aka.ms/highdpimfc2013x64enu)
@@ -1167,7 +1176,10 @@
                 if ( !($State['InstallEdge'])) {
                     Write-MyVerbose 'Installing Exchange prerequisites (continued)'
                     Write-PhaseProgress -Activity 'Exchange Installation' -Status 'Phase 3 of 6: UCMA Runtime' -PercentComplete 20
-                    if ( [System.Version]$FullOSVersion -ge [System.Version]$WS2019_PREFULL -and (Test-ServerCore) ) {
+                    if (Test-SetupIsSECU1) {
+                        Write-MyStep -Label 'UCMA Runtime' -Value 'not required (Exchange SE CU1+)' -Status Info
+                    }
+                    elseif ( [System.Version]$FullOSVersion -ge [System.Version]$WS2019_PREFULL -and (Test-ServerCore) ) {
                         Install-MyPackage "{41D635FE-4F9D-47F7-8230-9B29D6D42D31}" "Unified Communications Managed API 4.0 Runtime (Core)" "Setup.exe" (Join-Path -Path $State['SourcePath'] -ChildPath 'UcmaRedist\Setup.exe') ("/quiet", "/norestart") -NoDownload
                     }
                     else {
@@ -1258,7 +1270,6 @@
                 }
 
                 Write-PhaseProgress -Activity 'Exchange Installation' -Status 'Phase 5 of 6: Post-configuration' -PercentComplete 0
-                Step-P5 'Windows Defender exclusions';  Enable-WindowsDefenderExclusions
                 Step-P5 'Power plan';                   Register-ExecutedCommand -Category 'Hardening' -Command 'powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  # High Performance';   Enable-HighPerformancePowerPlan
                 Step-P5 'NIC power management';         Register-ExecutedCommand -Category 'Hardening' -Command 'Get-NetAdapterPowerManagement | Set-NetAdapterPowerManagement -WakeOnMagicPacket Disabled -WakeOnPattern Disabled';  Disable-NICPowerManagement
                 Step-P5 'Page file';                    Set-Pagefile
@@ -1296,6 +1307,7 @@
 
                 Step-P5 'Exchange module + search tuning'
                 Import-ExchangeModule
+                Step-P5 'Windows Defender exclusions';  Enable-WindowsDefenderExclusions  # needs EMS for database paths
                 Register-ExecutedCommand -Category 'ExchangeTuning' -Command "Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Search\SystemParameters' CtsProcessorAffinityPercentage 0"
                 Set-CtsProcessorAffinityPercentage
                 Register-ExecutedCommand -Category 'ExchangeTuning' -Command "Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics' EnableSerializationDataSigning 1"
@@ -1306,7 +1318,7 @@
                 Enable-MAPIFrontEndServerGC
 
                 if ( $State["EnableECC"]) {
-                    Register-ExecutedCommand -Category 'Hardening' -Command "New-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics' -Name EnableEccCertificateSupport -Value 1 -Type String -Force"
+                    if (-not (Test-SetupIsSECU1)) { Register-ExecutedCommand -Category 'Hardening' -Command "New-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics' -Name EnableEccCertificateSupport -Value 1 -Type String -Force" }
                     Enable-ECC
                 }
                 if ( $State["EnableCBC"]) {
@@ -1320,6 +1332,10 @@
                     Register-ExecutedCommand -Category 'ExchangeTuning' -Command 'New-SettingOverride -Name "AMSI" -Component "Cafe" -Section "HttpRequestFiltering" -Parameters @("Enabled=True") -Reason "EXpress"'
                     Enable-AMSI
                 }
+
+                if ( $State['BlockOldEAS']) { Enable-EASVersionBlock }
+                # Mailbox role: runs in Phase 6, after this server was added to the Send Connectors
+                if ( $State['SmtpTLS13'] -and $State['InstallEdge']) { Enable-SmtpTLS13 }
 
                 if ( $State["InstallMailbox"] ) {
                     # Insert your own Mailbox Server code here
@@ -1378,29 +1394,6 @@
                 # Capture W3SVC PID before SU so we can detect whether the installer restarted IIS.
                 $w3svcPidBeforeSU = (Get-CimInstance Win32_Service -Filter "Name='W3SVC'" -ErrorAction SilentlyContinue).ProcessId
                 Step-P5 'Exchange Security Updates'
-                if ( $State["IncludeFixes"]) {
-                    Write-MyVerbose 'Installing additional recommended hotfixes and security updates for Exchange'
-
-                    $ImagePathVersion = Get-DetectedFileVersion ( (Get-CimInstance -Query 'SELECT * FROM win32_service WHERE name="MSExchangeServiceHost"').PathName.Trim('"') )
-                    Write-MyVerbose ('Installed Exchange MSExchangeIS version {0}' -f $ImagePathVersion)
-
-                    switch ( $State['ExSetupVersion']) {
-                        $EX2019SETUPEXE_CU14 {
-                            Install-MyPackage 'KB5049233' 'Security Update For Exchange Server 2019 CU14 SU3 V2' 'Exchange2019-KB5049233-x64-en.exe' 'https://download.microsoft.com/download/8/0/b/80b356e4-f7b1-4e11-9586-d3132a7a2fc3/Exchange2019-KB5049233-x64-en.exe' ('/passive')
-                        }
-                        $EX2019SETUPEXE_CU13 {
-                            Install-MyPackage 'KB5049233' 'Security Update For Exchange Server 2019 CU13 SU7 V2' 'Exchange2019-KB5049233-x64-en.exe' 'https://download.microsoft.com/download/4/e/5/4e5cbbcc-5894-457d-88c4-c0b2ff7f208f/Exchange2019-KB5049233-x64-en.exe' ('/passive')
-                        }
-                        $EX2016SETUPEXE_CU23 {
-                            Install-MyPackage 'KB5049233' 'Security Update For Exchange Server 2016 CU23 SU14 V2' 'Exchange2016-KB5049233-x64-en.exe' 'https://download.microsoft.com/download/0/9/9/0998c26c-8eb6-403a-b97a-ae44c4db5e20/Exchange2016-KB5049233-x64-en.exe' ('/passive')
-                        }
-                        default {
-
-                        }
-                    }
-
-                }
-
                 # Install Exchange Security Update if available and requested
                 Install-ExchangeSecurityUpdate
 
@@ -1417,6 +1410,7 @@
                 # EOMT — optional CVE mitigation tool (no EMS required)
                 Step-P5 'EOMT'
                 Invoke-EOMT
+                if ($State['RemoveObsoletePrereqs']) { Remove-ObsoletePrerequisites }
                 if ($p5LastDesc) { Write-MyVerbose ('{0} took {1:F1}s' -f $p5LastDesc, $p5Sw.Elapsed.TotalSeconds) }
 
                 # ECC / CBC / AMSI SettingOverride changes need a W3SVC/WAS restart to take effect.
@@ -1499,6 +1493,7 @@
                 if (-not $State['InstallEdge']) {
                     Write-PhaseProgress -Activity 'Exchange Installation' -Status 'Phase 6 of 6: Send Connectors' -PercentComplete 35
                     Add-ServerToSendConnectors
+                    if ($State['SmtpTLS13']) { Enable-SmtpTLS13 }
                 }
 
                 # Server Manager stays disabled permanently on Exchange servers (set machine-wide in Phase 5)

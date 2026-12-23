@@ -499,7 +499,7 @@
         # ── 7. Exchange-Installation (lokal, nur wenn kein Ad-hoc) ────────────────
         if (-not $isAdHoc) {
             $null = $parts.Add((New-WdHeading (L '7. Exchange-Installation (lokal)' '7. Exchange Installation (local)') 1))
-            $null = $parts.Add((New-WdParagraph (L 'Die Exchange Server-Installation wurde mit EXpress vollautomatisch (Autopilot) bzw. interaktiv (Copilot) durchgeführt. EXpress übernimmt alle Installationsphasen 0–6 inklusive Windows-Features, .NET, VC++, URL Rewrite, UCMA, Active-Directory-Vorbereitung (PrepareSchema/PrepareAD), Exchange-Setup, Sicherheitshärtung und Post-Konfiguration. Die folgende Tabelle dokumentiert die installierte Exchange-Instanz auf diesem Server.' 'The Exchange Server installation was performed fully automated (Autopilot) or interactively (Copilot) using EXpress. EXpress handles all installation phases 0–6 including Windows features, .NET, VC++, URL Rewrite, UCMA, Active Directory preparation (PrepareSchema/PrepareAD), Exchange setup, security hardening and post-configuration. The table below documents the installed Exchange instance on this server.')))
+            $null = $parts.Add((New-WdParagraph (L 'Die Exchange Server-Installation wurde mit EXpress vollautomatisch (Autopilot) bzw. interaktiv (Copilot) durchgeführt. EXpress übernimmt alle Installationsphasen 0–6 inklusive Windows-Features, .NET, VC++, URL Rewrite, UCMA (nur vor SE CU1), Active-Directory-Vorbereitung (PrepareSchema/PrepareAD), Exchange-Setup, Sicherheitshärtung und Post-Konfiguration. Die folgende Tabelle dokumentiert die installierte Exchange-Instanz auf diesem Server.' 'The Exchange Server installation was performed fully automated (Autopilot) or interactively (Copilot) using EXpress. EXpress handles all installation phases 0–6 including Windows features, .NET, VC++, URL Rewrite, UCMA, Active Directory preparation (PrepareSchema/PrepareAD), Exchange setup, security hardening and post-configuration. The table below documents the installed Exchange instance on this server.')))
             $exInstRows2 = [System.Collections.Generic.List[object[]]]::new()
             try {
                 $exSrvLocal = Get-ExchangeServer $env:COMPUTERNAME -ErrorAction Stop
@@ -655,7 +655,8 @@
         $owaBasic = try { (Get-OwaVirtualDirectory -Server $env:COMPUTERNAME -ErrorAction Stop | Select-Object -First 1).BasicAuthentication.ToString() } catch { '(unknown)' }
         $exHardRows.Add(@('OWA Basic Authentication', (SafeVal $owaBasic), (L 'Basic-Auth auf OWA ist gegen Credential-Stuffing anfällig' 'Basic auth on OWA is vulnerable to credential stuffing')))
         # ECC certificate support (cipher modernization)
-        $exHardRows.Add(@('ECC Certificate Support', (Format-RegBool (Get-SecReg 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics' 'EnableEccCertificateSupport')), (L 'Moderne ECC-Zertifikate in Exchange zugelassen' 'Modern ECC certificates permitted in Exchange')))
+        $eccVal = if (Test-SetupIsSECU1) { L 'Standardmäßig aktiv (SE CU1+)' 'Enabled by default (SE CU1+)' } else { Format-RegBool (Get-SecReg 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics' 'EnableEccCertificateSupport') }
+        $exHardRows.Add(@('ECC Certificate Support', $eccVal, (L 'Moderne ECC-Zertifikate in Exchange zugelassen' 'Modern ECC certificates permitted in Exchange')))
         # Setup-Override files (SettingOverride framework) — CVE-bezogene Kill-Switches
         if (Get-Command Get-ExchangeSettingOverride -ErrorAction SilentlyContinue) {
             try {

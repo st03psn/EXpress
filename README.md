@@ -3,7 +3,7 @@
 PowerShell script for fully unattended installation of Microsoft Exchange Server 2016, 2019, and Exchange SE — including prerequisites, Active Directory preparation, post-configuration, security hardening, and Word installation documentation.
 
 **Maintainer:** st03psn | **Original author:** Michel de Rooij (michel@eightwone.com) · [eightwone.com](http://eightwone.com)
-**Version:** 1.3.3 (April 2026)
+**Version:** 1.4.0 (December 2026)
 **License:** As-Is, without warranty
 
 **Versioning scheme:** `MAJOR.MINOR` = feature release · `MAJOR.MINOR.PATCH` = bugfix / maintenance release. Example: `1.1` introduces features, `1.1.1` contains only bugfixes on top of `1.1`.
@@ -149,7 +149,7 @@ Use `Build.ps1` to compile the script into a self-contained Windows executable v
 | `-MDBDBPath` | Path for database files (.edb) |
 | `-MDBLogPath` | Path for transaction logs |
 | `-ConfigFile` | Load all parameters from a `.psd1` file (skips interactive menu) |
-| `-IncludeFixes` | Install latest Exchange Security Update (SU) after setup |
+| `-IncludeFixes` | Install latest Exchange Security Update (SU) after setup. Exchange 2016 / 2019: last public SU (October 2025), or the ESU package if placed in `sources\` |
 | `-InstallWindowsUpdates` | Install Windows security/critical updates in Phase 1 |
 | `-DisableSSL3` | Disable SSL 3.0 (POODLE) |
 | `-DisableRC4` | Disable RC4 encryption |
@@ -216,7 +216,7 @@ after every reboot:
 Phase 0 → Preflight checks, pre-flight HTML report
 Phase 1 → Windows features, Windows Updates (optional)
 Phase 2 → .NET Framework 4.8/4.8.1, OS hotfixes, Visual C++ Runtimes, URL Rewrite
-Phase 3 → UCMA Runtime, Active Directory preparation (PrepareAD/PrepareSchema), AD replication check
+Phase 3 → UCMA Runtime (not for Exchange SE CU1+), Active Directory preparation (PrepareAD/PrepareSchema), AD replication check
 Phase 4 → Run Exchange Setup
 Phase 5 → Post-configuration (security hardening, performance tuning, certificate import, Exchange SU)
 Phase 6 → Start services, IIS health check, Virtual Directory URLs, DAG join, connectors, HealthChecker, HTML + PDF Installation Report, Word Installation Document, cleanup
@@ -366,7 +366,7 @@ Helper scripts in `tools/` — run standalone, no Exchange or EXpress state requ
 
 | Script | Purpose |
 |---|---|
-| `tools/Get-EXpressDownloads.ps1` | Pre-stages all prerequisite downloads into a local `sources/` folder before deploying to air-gapped or proxy-restricted networks. Downloads: .NET 4.8 / 4.8.1, VC++ 2012 / 2013 Redistributables, UCMA 4.0, URL Rewrite 2.1, and the CSS-Exchange scripts (HealthChecker, EOMT, SetupAssist, SetupLogReviewer, ExchangeExtendedProtectionManagement, MonitorExchangeAuthCertificate). Idempotent — skips files already present. Use `-SkipDotNet` to skip the large .NET installers (75–116 MB) when running on WS2025 (where .NET 4.8.1 ships in-box). |
+| `tools/Get-EXpressDownloads.ps1` | Pre-stages all prerequisite downloads into a local `sources/` folder before deploying to air-gapped or proxy-restricted networks. Downloads: .NET 4.8 / 4.8.1, VC++ v14 / 2012 / 2013 Redistributables, UCMA 4.0, URL Rewrite 2.1, and the CSS-Exchange scripts (HealthChecker, EOMT, SetupAssist, SetupLogReviewer, ExchangeExtendedProtectionManagement, MonitorExchangeAuthCertificate). Idempotent — skips files already present. Use `-SkipDotNet` to skip the large .NET installers (75–116 MB) when running on WS2025 (where .NET 4.8.1 ships in-box). |
 | `tools/Enable-EXpressRemoteQuery.ps1` | Enables WinRM / CIM over WSMan on a target Exchange server so EXpress can query hardware, pagefile, volume, and NIC data for the Word installation document via `Get-RemoteServerData`. Run locally on every server to be documented — or deploy the equivalent settings via GPO (see `docs/remote-query-setup.md`). Options: `-EnableHttps` adds a TCP 5986 HTTPS listener using the server's auth certificate; `-RestrictToGroup <ADGroup>` restricts PSSessionConfiguration to a specific AD group. |
 | `tools/Build-InstallationTemplate.ps1` | Regenerates the default Word document templates (`templates/Exchange-installation-document-DE.docx` + `-EN.docx`). Run by the maintainer when the cover-page layout or token set changes. End users supply their own branded template via `-TemplatePath` (see F24). |
 | `tools/Build-ConceptTemplate.ps1` | Generates Exchange concept / approval document templates (`templates/Exchange-concept-template-DE.docx` + `-EN.docx`) — 16 chapters covering architecture, sizing, security, migration, hybrid, and an acceptance page. Exchange SE–only scope (Exchange 2016 / 2019 are out of Microsoft support since October 2025). |
